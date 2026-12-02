@@ -37,7 +37,11 @@ import {
 import { importLegacy } from "../legacy";
 import type { LyricField } from "../import/lyric-field.ts";
 import { orderGroupedProject } from "../lyric-groups.ts";
-import { attachAudioMetadata, withTimingBaseline } from "../timing/timing.ts";
+import {
+  attachAudioMetadata,
+  attachRecordingSource,
+  withTimingBaseline,
+} from "../timing/timing.ts";
 import { useLyricStructure } from "./useLyricStructure";
 import {
   updateTranslationDraftHistory,
@@ -101,6 +105,7 @@ export function App() {
   const [importProgress, setImportProgress] = useState("");
   const [translationProgress, setTranslationProgress] = useState("");
   const [timingProgress, setTimingProgress] = useState("");
+  const [exportProgress, setExportProgress] = useState("");
   const [replaceTrigger, setReplaceTrigger] =
     useState<HTMLButtonElement | null>(null);
   const importVisit = useRef(0);
@@ -138,6 +143,7 @@ export function App() {
     selectedReading.current?.focus();
   }, [screen, snapshot?.tokenId]);
   const [cacheMessage, setCacheMessage] = useState("");
+  const [fetchingRecording, setFetchingRecording] = useState(false);
   const [retryRecording, setRetryRecording] = useState(0);
   const requestedRecording = useRef(false);
   const recording = project?.recordingSource;
@@ -147,23 +153,38 @@ export function App() {
     project.audio.lastModified === Date.parse(recording.fetchedAt);
   useEffect(() => {
     let current = true;
-    setCacheMessage("");
+    if (!requestedRecording.current) setCacheMessage("");
     if (recording && recordingRole && !projectAudio) {
       const retry = requestedRecording.current;
       requestedRecording.current = false;
+      if (retry) setFetchingRecording(true);
       void (async () => {
-        if (retry)
-          await acquireRecording(
-            "https://www.youtube.com/watch?v=" + recording.id,
-          );
-        const media = await cachedRecording(recording);
-        if (current) setProjectAudio(media);
-      })().catch((e) => {
-        if (current)
-          setCacheMessage(
-            e instanceof Error ? e.message : "Could not restore recording.",
-          );
-      });
+        const source = retry
+          ? await acquireRecording(
+              "https://www.youtube.com/watch?v=" + recording.id,
+            )
+          : recording;
+        const media = await cachedRecording(source);
+        if (!current) return;
+        setCacheMessage("");
+        setProjectAudio(media);
+        if (
+          retry &&
+          (source.fingerprint !== recording.fingerprint ||
+            source.fetchedAt !== recording.fetchedAt)
+        ) {
+          setHistory((h) => (h ? attachRecordingSource(h, source) : h));
+        }
+      })()
+        .catch((e) => {
+          if (current)
+            setCacheMessage(
+              e instanceof Error ? e.message : "Could not restore recording.",
+            );
+        })
+        .finally(() => {
+          if (current) setFetchingRecording(false);
+        });
     }
     return () => {
       current = false;
@@ -393,6 +414,7 @@ export function App() {
           suggestionProgress={suggestionProgress}
           translationProgress={translationProgress}
           timingProgress={timingProgress}
+          exportProgress={exportProgress}
           saved={saved}
           openWorkspace={openWorkspace}
           importing={importing}
@@ -446,20 +468,25 @@ export function App() {
               </p>
             )}
           {cacheMessage && (
-            <section role="status">
-              {cacheMessage}{" "}
+            <div role="status" className="cache-warning">
+              <div className="cache-warning-text">
+                <strong>{cacheMessage}</strong>
+                <span>
+                  Fetch from YouTube again, or relink another local file in
+                  Timing.
+                </span>
+              </div>
               <button
+                className="primary"
+                disabled={fetchingRecording}
                 onClick={() => {
                   requestedRecording.current = true;
                   setRetryRecording((v) => v + 1);
                 }}
               >
-                Fetch again
-              </button>{" "}
-              <button onClick={() => navigate("Timing")}>
-                Relink in Timing
+                {fetchingRecording ? "Fetching…" : "Fetch again"}
               </button>
-            </section>
+            </div>
           )}
           {error && (
             <div role="alert" className="error">
@@ -655,20 +682,6 @@ export function App() {
               }}
             </TranslateLyrics>
           )}
-          {screen === "Export data" && project && (
-            <ExportWorkspace
-              project={project}
-              videoFiles={videoFiles}
-              projectAudio={projectAudio}
-              change={change}
-              setVideoTab={setVideoTab}
-              navigate={navigate}
-              download={download}
-              allowDraft={allowDraft}
-              setAllowDraft={setAllowDraft}
-              act={act}
-            />
-          )}
           {screen === "Export data" && !project && (
             <section>Import a song first.</section>
           )}
@@ -723,6 +736,24 @@ export function App() {
                 }}
                 onUndo={() => setHistory((h) => (h ? undo(h) : h))}
                 onRedo={() => setHistory((h) => (h ? redo(h) : h))}
+              />
+            </div>
+          )}
+          {project && (
+            <div hidden={screen !== "Export data"}>
+              <ExportWorkspace
+                key={projectSession}
+                project={project}
+                videoFiles={videoFiles}
+                projectAudio={projectAudio}
+                change={change}
+                setVideoTab={setVideoTab}
+                navigate={navigate}
+                download={download}
+                allowDraft={allowDraft}
+                setAllowDraft={setAllowDraft}
+                act={act}
+                report={setExportProgress}
               />
             </div>
           )}

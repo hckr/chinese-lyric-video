@@ -379,6 +379,7 @@ const server = http.createServer((req, res) => {
       });
       await page.goto({ url, timeout: 30000 });
       await page.evaluate(() => {
+        delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
         const real = VideoEncoder.isConfigSupported.bind(VideoEncoder);
         VideoEncoder.isConfigSupported = (config) =>
           config.hardwareAcceleration === "prefer-hardware"
@@ -435,9 +436,14 @@ const server = http.createServer((req, res) => {
       await attachTimingMedia(page, "public/做你的猫 [rEV1VWwwAyA].mp4");
       await click("Export data");
       await page.evaluate(() => {
-        const format = document.querySelector<HTMLSelectElement>(
+        const selects = document.querySelectorAll<HTMLSelectElement>(
           ".export-jobs fieldset select",
-        )!;
+        );
+        const [format, , resolution] = selects;
+        if (resolution.value !== "2")
+          throw Error("Expected default resolution to be 4K (scale=2).");
+        resolution.value = "1";
+        resolution.dispatchEvent(new Event("change", { bubbles: true }));
         format.value = "webm";
         format.dispatchEvent(new Event("change", { bubbles: true }));
       });
@@ -568,6 +574,62 @@ const server = http.createServer((req, res) => {
       } finally {
         input.dispose();
       }
+      await page.evaluate(() => {
+        const chunks: { position: number; data: number[] }[] = [];
+        let closed = false;
+        (window as unknown as Record<string, unknown>).__streamed = {
+          chunks,
+          get closed() {
+            return closed;
+          },
+        };
+        (window as unknown as Record<string, unknown>).showSaveFilePicker =
+          async () => ({
+            name: "picked.webm",
+            createWritable: async () =>
+              Object.assign(
+                new WritableStream<{
+                  position: number;
+                  data: Uint8Array;
+                }>({
+                  write(chunk) {
+                    chunks.push({
+                      position: chunk.position,
+                      data: Array.from(chunk.data),
+                    });
+                  },
+                  close() {
+                    closed = true;
+                  },
+                }),
+                { abort: async () => undefined },
+              ),
+          });
+      });
+      await click(render);
+      const streamDeadline = Date.now() + 90000;
+      let savedText = false;
+      while (!savedText && Date.now() < streamDeadline) {
+        savedText = await page.evaluate(
+          () =>
+            document
+              .querySelector(".export-jobs [aria-live]")
+              ?.textContent?.includes("Saved picked.webm.") === true,
+        );
+        if (!savedText) await settle();
+      }
+      assert(savedText, "Expected direct Save-As confirmation message");
+      assert.equal(
+        await page.evaluate(() => {
+          const s = (
+            window as unknown as {
+              __streamed: { chunks: unknown[]; closed: boolean };
+            }
+          ).__streamed;
+          return s.closed && s.chunks.length > 0;
+        }),
+        true,
+      );
       await click("Prepare selected jobs");
       await page.evaluate(() => {
         window.__downloads = [];
@@ -657,16 +719,6 @@ const server = http.createServer((req, res) => {
         }
       };
       await checkIdle();
-      assert.equal(
-        await page.evaluate(
-          () =>
-            document.querySelector(".design-preview :is(video, audio)") !==
-            null,
-        ),
-        false,
-        "Opening Video should leave the preview unloaded",
-      );
-      await click("Load preview");
       await checkIdle();
       const barHeights = () =>
         page.evaluate(() =>
@@ -773,13 +825,6 @@ const server = http.createServer((req, res) => {
       assert(
         visualizerAnimated,
         "Visualizer bars should respond during playback",
-      );
-      await click("Close preview");
-      assert.equal(
-        await page.evaluate(
-          () => !!document.querySelector(".design-preview video"),
-        ),
-        false,
       );
       await click("Timing");
       const waveDeadline = Date.now() + 65000;
@@ -1511,6 +1556,61 @@ const server = http.createServer((req, res) => {
             ),
         ),
       );
+      // Verify Fetch again recovery when cache was removed and re-fetched with a new fingerprint.
+      const wav2 = Array.from(syntheticWav(1.2));
+      await page.goto({ url, timeout: 30000 });
+      await settle();
+      const missingDeadline = Date.now() + 5000;
+      while (
+        Date.now() < missingDeadline &&
+        !(await page.evaluate(() =>
+          document.body.innerText.includes("Cached recording unavailable."),
+        ))
+      )
+        await settle();
+      assert.ok(
+        await page.evaluate(() =>
+          document.body.innerText.includes("Cached recording unavailable."),
+        ),
+      );
+      await page.evaluate(async (bytes) => {
+        const media = new Uint8Array(bytes);
+        const digest = await crypto.subtle.digest("SHA-256", media);
+        const fingerprint = Array.from(new Uint8Array(digest), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+        const baseFetch = window.fetch;
+        window.fetch = async (input, init) => {
+          const url = String(input);
+          if (url === "/api/youtube") {
+            return Response.json({
+              id: "abcdefghijk",
+              url: "https://youtu.be/abcdefghijk",
+              fingerprint,
+              title: "Original recording",
+              track: "Fixture title",
+              artist: "Fixture artist",
+              channel: "Fixture channel",
+              duration: 1.2,
+              fetchedAt: new Date().toISOString(),
+            });
+          }
+          if (url.startsWith("/api/youtube/media/")) return new Response(media);
+          return baseFetch(input, init);
+        };
+      }, wav2);
+      await click("Fetch again");
+      const recoverDeadline = Date.now() + 5000;
+      while (
+        Date.now() < recoverDeadline &&
+        (await read()).recordingSource?.fingerprint ===
+          accepted.recordingSource?.fingerprint
+      )
+        await settle();
+      assert.notEqual(
+        (await read()).recordingSource?.fingerprint,
+        accepted.recordingSource?.fingerprint,
+      );
       console.log("YouTube draft, media import and export credits passed.");
       return;
     }
@@ -1820,13 +1920,14 @@ const server = http.createServer((req, res) => {
       "Browser-edited English",
     );
     await click("Export data");
-    await page.evaluate(() =>
+    await page.evaluate(() => {
+      document.querySelector<HTMLDetailsElement>(".legacy-export")!.open = true;
       document
         .querySelector<HTMLInputElement>(
           ".warnings + label input[type=checkbox]",
         )!
-        .click(),
-    );
+        .click();
+    });
     await settle();
     await click("Download legacy TypeScript");
     downloads = await page.evaluate(() => Promise.all(window.__downloads));
@@ -2005,6 +2106,9 @@ const server = http.createServer((req, res) => {
     assert.deepEqual(await read(), approved);
     const beforeTs = await page.evaluate(() => window.__downloads.length);
     await click("Export data");
+    await page.evaluate(() => {
+      document.querySelector<HTMLDetailsElement>(".legacy-export")!.open = true;
+    });
     await click("Download legacy TypeScript");
     downloads = await page.evaluate(() => Promise.all(window.__downloads));
     await upload("merged.ts", downloads[beforeTs].text);

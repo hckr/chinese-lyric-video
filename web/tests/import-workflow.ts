@@ -1549,13 +1549,14 @@ export async function importWorkflow(
   await upload("saved.json", json.text);
   assert.deepEqual(await read(), edited);
   await click("Export data");
-  await page.evaluate(() =>
+  await page.evaluate(() => {
+    document.querySelector<HTMLDetailsElement>(".legacy-export")!.open = true;
     document
       .querySelector<HTMLInputElement>(
         ".warnings + label input[type=checkbox]",
       )!
-      .click(),
-  );
+      .click();
+  });
   await click("Download legacy TypeScript");
   const ts = (await page.evaluate(() => Promise.all(window.__downloads))).at(
     -1,

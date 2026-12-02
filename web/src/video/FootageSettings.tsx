@@ -39,7 +39,6 @@ export function FootageSettings({
   const measured = useSourceFps(frameSource);
   const fps = measured?.fps ?? (design?.kind === "image" ? 30 : 25);
   const [error, setError] = useState("");
-  const [previewRequested, setPreviewRequested] = useState(false);
 
   return (
     <section>
@@ -49,7 +48,6 @@ export function FootageSettings({
             key={t}
             aria-pressed={t === tab}
             onClick={() => {
-              if (t === "Thumbnail") setPreviewRequested(false);
               setTab(t);
             }}
           >
@@ -185,20 +183,9 @@ export function FootageSettings({
             )}
           </div>
           <div className="design-preview">
-            {previewRequested ? (
-              <>
-                <button onClick={() => setPreviewRequested(false)}>
-                  Close preview
-                </button>
-                <Suspense fallback={<p>Loading preview…</p>}>
-                  <Preview project={project} file={file} />
-                </Suspense>
-              </>
-            ) : (
-              <button onClick={() => setPreviewRequested(true)}>
-                Load preview
-              </button>
-            )}
+            <Suspense fallback={<p>Loading preview…</p>}>
+              <Preview project={project} file={file} />
+            </Suspense>
           </div>
         </div>
       )}

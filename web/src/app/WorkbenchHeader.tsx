@@ -12,6 +12,7 @@ export function WorkbenchHeader({
   suggestionProgress,
   translationProgress,
   timingProgress,
+  exportProgress,
   saved,
   openWorkspace,
   importing,
@@ -28,6 +29,7 @@ export function WorkbenchHeader({
   suggestionProgress: string;
   translationProgress: string;
   timingProgress: string;
+  exportProgress: string;
   saved: string;
   openWorkspace: (name: string) => void;
   importing: boolean;
@@ -99,6 +101,7 @@ export function WorkbenchHeader({
         ))
         ? "!"
         : ""),
+    "Export data": exportProgress,
   };
 
   return (

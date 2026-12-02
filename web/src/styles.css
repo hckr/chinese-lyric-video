@@ -280,6 +280,32 @@ textarea {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.cache-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid rgba(232, 175, 104, 0.55);
+  background: rgba(232, 175, 104, 0.1);
+  border-radius: 8px;
+  margin-bottom: 20px;
+}
+.cache-warning-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cache-warning-text strong {
+  color: var(--warning);
+  font-weight: 600;
+}
+.cache-warning-text span {
+  color: var(--muted);
+  font-size: 13px;
+}
 a {
   color: var(--accent);
 }
@@ -3161,6 +3187,87 @@ main > header {
 }
 .export-jobs code {
   overflow-wrap: anywhere;
+}
+.export-primary {
+  display: grid;
+  gap: 16px;
+}
+.export-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px 16px;
+  margin-bottom: 12px;
+}
+.export-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.export-controls select,
+.export-controls input {
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.export-jobs fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 14px 0;
+}
+.export-jobs legend {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 0 6px;
+}
+.export-check {
+  margin: 4px 0 10px;
+}
+.export-summary {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 8px 0 12px;
+}
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.export-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+}
+.export-progress progress {
+  flex: 1;
+  height: 10px;
+  accent-color: var(--accent);
+}
+.export-progress strong {
+  min-width: 3.5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.export-status p {
+  margin: 10px 0 0;
+}
+.legacy-export {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.legacy-export summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
 }
 .export-matrix .job-name {
   position: absolute;

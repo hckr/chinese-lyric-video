@@ -31,6 +31,7 @@ export function ExportWorkspace({
   allowDraft,
   setAllowDraft,
   act,
+  report,
 }: {
   project: Project;
   videoFiles: ReturnType<typeof useVideoFiles>;
@@ -46,13 +47,18 @@ export function ExportWorkspace({
   allowDraft: boolean;
   setAllowDraft: (allow: boolean) => void;
   act: (fn: () => void) => void;
+  report?: (progress: string) => void;
 }) {
   const warnings = project ? exportIssues(project) : [];
   return (
     <div className="two">
       <AssetContext.Provider value={videoFiles}>
-        <div>
-          <VideoDownload project={project} file={projectAudio} />
+        <div className="export-primary">
+          <VideoDownload
+            project={project}
+            file={projectAudio}
+            report={report}
+          />
           <StudioHandoff
             save={(videoSettings) =>
               change({ ...project, videoSettings }, {}, true)
@@ -68,47 +74,10 @@ export function ExportWorkspace({
         </div>
       </AssetContext.Provider>
       <section>
-        <h2>Review & compatibility</h2>
-        {conflictingLyrics(project).length > 0 && (
-          <p role="alert">
-            Resolve conflicting duplicate lyrics before TypeScript export:{" "}
-            {conflictingLyrics(project).join(", ")}
-          </p>
-        )}
+        <h2>Project &amp; compatibility</h2>
         <p>
           {project.phrases.length} phrases · {project.occurrences.length}{" "}
           ordered occurrences
-        </p>
-        <ul className="warnings">
-          {warnings.map((s, i) => (
-            <li key={i}>{s}</li>
-          ))}
-        </ul>
-        {warnings.length > 0 && (
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={allowDraft}
-              onChange={(e) => setAllowDraft(e.target.checked)}
-            />
-            I have read the warnings. Export an incomplete draft preserving my
-            data.
-          </label>
-        )}
-        <button
-          className="primary"
-          disabled={
-            conflictingLyrics(project).length > 0 ||
-            (warnings.length > 0 && !allowDraft)
-          }
-          onClick={() => act(() => download("Song.ts", exportLegacy(project)))}
-        >
-          Download legacy TypeScript
-        </button>
-        <p>
-          Manually place the downloaded module in src/ and reference it in the
-          existing composition. Nothing is overwritten automatically. Unassigned
-          timing exports as explicit zero placeholders.
         </p>
         <button
           onClick={() =>
@@ -117,6 +86,54 @@ export function ExportWorkspace({
         >
           Download project JSON
         </button>
+        <details className="legacy-export">
+          <summary>Legacy TypeScript export</summary>
+          {conflictingLyrics(project).length > 0 && (
+            <p role="alert">
+              Resolve conflicting duplicate lyrics before TypeScript export:{" "}
+              {conflictingLyrics(project).join(", ")}
+            </p>
+          )}
+          <ul className="warnings">
+            {warnings.map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ul>
+          {warnings.length > 0 && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={allowDraft}
+                onChange={(e) => setAllowDraft(e.target.checked)}
+              />
+              I have read the warnings. Export an incomplete draft preserving my
+              data.
+            </label>
+          )}
+          <button
+            className="primary"
+            disabled={
+              conflictingLyrics(project).length > 0 ||
+              (warnings.length > 0 && !allowDraft)
+            }
+            onClick={() =>
+              act(() => download("Song.ts", exportLegacy(project)))
+            }
+          >
+            Download legacy TypeScript
+          </button>
+          <p>
+            Manually place the downloaded module in src/ and reference it in the
+            existing composition. Nothing is overwritten automatically.
+            Unassigned timing exports as explicit zero placeholders.
+          </p>
+          <h3>Legacy song output</h3>
+          <pre>
+            {conflictingLyrics(project).length
+              ? "Resolve duplicate lyric conflicts to preview TypeScript."
+              : exportLegacy(project)}
+          </pre>
+        </details>
       </section>
       <section>
         <h2>Sources &amp; credits</h2>
@@ -194,14 +211,6 @@ export function ExportWorkspace({
             </pre>
           </details>
         )}
-      </section>
-      <section>
-        <h2>Legacy song output</h2>
-        <pre>
-          {conflictingLyrics(project).length
-            ? "Resolve duplicate lyric conflicts to preview TypeScript."
-            : exportLegacy(project)}
-        </pre>
       </section>
     </div>
   );

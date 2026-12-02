@@ -799,15 +799,21 @@ export async function timingAcceptance(
   assert.equal(saved.occurrences[1].endMs, 24750);
   assert.deepEqual(saved.phrases, fixture.phrases);
   await click("Export data");
+  await page.evaluate(() => {
+    const legacy = document.querySelector<HTMLDetailsElement>(".legacy-export");
+    if (legacy) legacy.open = true;
+  });
   if (
     await page.evaluate(
       () =>
-        document.querySelector<HTMLInputElement>(".two .check input")
+        document.querySelector<HTMLInputElement>(".legacy-export .check input")
           ?.checked === false,
     )
   )
     await page.evaluate(() =>
-      document.querySelector<HTMLInputElement>(".two .check input")!.click(),
+      document
+        .querySelector<HTMLInputElement>(".legacy-export .check input")!
+        .click(),
     );
   await click("Download legacy TypeScript");
   const downloads = await page.evaluate(async () =>

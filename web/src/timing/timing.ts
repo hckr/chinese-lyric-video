@@ -357,21 +357,38 @@ export function cueLanes(cues: Occurrence[]): Map<string, number> {
   return result;
 }
 
-// Media selection is session state, independent of undoable lyric/timing edits.
-// Keep saved metadata consistent with the loaded file across undo and redo.
-export function attachAudioMetadata(
+function mapProjectHistory(
   history: History,
-  audio: NonNullable<Project["audio"]>,
+  updateProject: (project: Project) => Project,
 ): History {
   const update = (snapshot: Snapshot): Snapshot => ({
     ...snapshot,
-    project: { ...snapshot.project, audio },
+    project: updateProject(snapshot.project),
   });
   return {
     present: update(history.present),
     past: history.past.map(update),
     future: history.future.map(update),
   };
+}
+
+// Media selection is session state, independent of undoable lyric/timing edits.
+// Keep saved metadata consistent with the loaded file across undo and redo.
+export function attachAudioMetadata(
+  history: History,
+  audio: NonNullable<Project["audio"]>,
+): History {
+  return mapProjectHistory(history, (project) => ({ ...project, audio }));
+}
+
+export function attachRecordingSource(
+  history: History,
+  recordingSource: NonNullable<Project["recordingSource"]>,
+): History {
+  return mapProjectHistory(history, (project) => ({
+    ...project,
+    recordingSource,
+  }));
 }
 
 export function followPlayhead(

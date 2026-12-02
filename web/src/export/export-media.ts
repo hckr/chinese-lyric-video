@@ -1,6 +1,7 @@
 import {
   ALL_FORMATS,
   AudioBufferSource,
+  type AudioCodec,
   BlobSource,
   BufferTarget,
   CanvasSource,
@@ -11,6 +12,8 @@ import {
   Mp4OutputFormat,
   Output,
   Quality,
+  StreamTarget,
+  type StreamTargetChunk,
   WebMOutputFormat,
   type VideoCodec,
 } from "mediabunny";
@@ -50,6 +53,33 @@ export function sourceVideoFps(file: File) {
 type Container = "mp4" | "webm";
 const outputFormat = (container: Container) =>
   container === "mp4" ? new Mp4OutputFormat() : new WebMOutputFormat();
+
+const audioCodecCache = new WeakMap<File, Promise<AudioCodec | null>>();
+export function sourceAudioCodec(file: File) {
+  let pending = audioCodecCache.get(file);
+  if (!pending) {
+    pending = (async () => {
+      const input = new Input({
+        source: new BlobSource(file),
+        formats: ALL_FORMATS,
+      });
+      try {
+        const track = await input.getPrimaryAudioTrack();
+        return (await track?.getCodec()) ?? null;
+      } catch {
+        return null;
+      } finally {
+        input.dispose();
+      }
+    })();
+    audioCodecCache.set(file, pending);
+  }
+  return pending;
+}
+
+export function isAudioCopySupported(codec: AudioCodec, container: Container) {
+  return outputFormat(container).getSupportedAudioCodecs().includes(codec);
+}
 
 export async function probeExportEncoder({
   container,
@@ -148,7 +178,21 @@ export async function muxOriginalAudio(
   audio: File,
   container: Container,
   signal: AbortSignal,
-) {
+): Promise<Blob>;
+export async function muxOriginalAudio(
+  video: Blob,
+  audio: File,
+  container: Container,
+  signal: AbortSignal,
+  writable: WritableStream<StreamTargetChunk>,
+): Promise<void>;
+export async function muxOriginalAudio(
+  video: Blob,
+  audio: File,
+  container: Container,
+  signal: AbortSignal,
+  writable?: WritableStream<StreamTargetChunk>,
+): Promise<Blob | void> {
   const picture = new Input({
     source: new BlobSource(video),
     formats: ALL_FORMATS,
@@ -157,7 +201,8 @@ export async function muxOriginalAudio(
     source: new BlobSource(audio),
     formats: ALL_FORMATS,
   });
-  const target = new BufferTarget();
+  const bufferTarget = writable ? null : new BufferTarget();
+  const target = writable ? new StreamTarget(writable) : bufferTarget!;
   const output = new Output({ format: outputFormat(container), target });
   const cancel = () => {
     void output.cancel();
@@ -210,8 +255,11 @@ export async function muxOriginalAudio(
     ]);
     signal.throwIfAborted();
     await output.finalize();
-    if (!target.buffer) throw Error("Could not finalize the video file.");
-    return new Blob([target.buffer], { type: "video/" + container });
+    if (bufferTarget) {
+      if (!bufferTarget.buffer)
+        throw Error("Could not finalize the video file.");
+      return new Blob([bufferTarget.buffer], { type: "video/" + container });
+    }
   } finally {
     signal.removeEventListener("abort", cancel);
     if (output.state !== "finalized") await output.cancel();

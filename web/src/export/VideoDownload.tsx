@@ -1,8 +1,16 @@
-import { canEncodeVideo, Quality, type VideoCodec } from "mediabunny";
+import {
+  canEncodeVideo,
+  Quality,
+  type AudioCodec,
+  type StreamTargetChunk,
+  type VideoCodec,
+} from "mediabunny";
 import {
   inspectAudioCopy,
+  isAudioCopySupported,
   muxOriginalAudio,
   probeExportEncoder,
+  sourceAudioCodec,
 } from "./export-media.ts";
 import { useSourceFps } from "../video/useSourceFps.ts";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -28,13 +36,31 @@ type CodecStatus =
   | "Encoding available"
   | "Unavailable"
   | "Unknown";
+type SaveFileWritable = WritableStream<StreamTargetChunk> & {
+  abort: () => Promise<void>;
+};
+type SaveFileHandle = {
+  name: string;
+  createWritable: () => Promise<SaveFileWritable>;
+};
+type SaveFilePickerWindow = Window & {
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+    types?: Array<{
+      description?: string;
+      accept: Record<string, string[]>;
+    }>;
+  }) => Promise<SaveFileHandle>;
+};
 
 export function VideoDownload({
   project,
   file,
+  report,
 }: {
   project: Project;
   file: File | null;
+  report?: (progress: string) => void;
 }) {
   const settings = project.videoSettings ?? videoSettingsSchema.parse({});
   const { files } = useContext(AssetContext);
@@ -45,7 +71,7 @@ export function VideoDownload({
     settings.designs.find((item) => item.id === settings.activeDesign);
   const [chosenContainer, setContainer] = useState<Container>();
   const [chosenCodec, setCodec] = useState<Codec>();
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState(2);
   const [rate, setRate] = useState("auto");
   const [quality, setQuality] = useState("medium");
   const [bitrate, setBitrate] = useState(18);
@@ -61,6 +87,12 @@ export function VideoDownload({
   const [result, setResult] = useState<{ url: string; name: string }>();
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
+  useEffect(() => {
+    if (progress === undefined) report?.("");
+    else if (message === "Copying original audio…") report?.("Muxing");
+    else report?.(Math.round(progress * 100) + "%");
+  }, [progress, message, report]);
+  useEffect(() => () => report?.(""), [report]);
   useEffect(
     () => () => {
       if (result) URL.revokeObjectURL(result.url);
@@ -161,11 +193,46 @@ export function VideoDownload({
   }, [codecKey, width, height, scale, videoBitrate]);
   const entries =
     codecSupport?.key === codecKey ? codecSupport.entries : undefined;
+  const audioFile = source?.audio;
+  const [probedAudioCodec, setProbedAudioCodec] = useState<{
+    file: File;
+    codec: AudioCodec | null;
+  }>();
+  useEffect(() => {
+    if (!audioFile) return;
+    let active = true;
+    void sourceAudioCodec(audioFile).then((codec) => {
+      if (active) setProbedAudioCodec({ file: audioFile, codec });
+    });
+    return () => {
+      active = false;
+    };
+  }, [audioFile]);
+  const audioCodec =
+    audioFile && probedAudioCodec?.file === audioFile
+      ? probedAudioCodec.codec
+      : undefined;
   const hasHardware = (format: Container) =>
     codecs[format].some((item) => entries?.[item] === "Hardware preferred");
+  const hasEncodable = (format: Container) =>
+    codecs[format].some(
+      (item) =>
+        entries?.[item] === "Hardware preferred" ||
+        entries?.[item] === "Encoding available",
+    );
+  const hardwareDefault: Container =
+    hasHardware("mp4") && !hasHardware("webm") ? "mp4" : "webm";
+  const otherContainer: Container = hardwareDefault === "mp4" ? "webm" : "mp4";
   const container =
     chosenContainer ??
-    (hasHardware("mp4") && !hasHardware("webm") ? "mp4" : "webm");
+    (copyAudio &&
+    variant !== "short" &&
+    audioCodec &&
+    !isAudioCopySupported(audioCodec, hardwareDefault) &&
+    isAudioCopySupported(audioCodec, otherContainer) &&
+    hasEncodable(otherContainer)
+      ? otherContainer
+      : hardwareDefault);
   const codec =
     chosenCodec ??
     codecs[container].find(
@@ -179,7 +246,6 @@ export function VideoDownload({
     entries?.[codec] === "Hardware preferred"
       ? "prefer-hardware"
       : "no-preference";
-  const audioFile = source?.audio;
   const durationMs = source?.job.durationMs;
   const audioKey = container + "/" + durationMs;
   useEffect(() => {
@@ -272,12 +338,39 @@ export function VideoDownload({
       audioIssue === undefined
     )
       return;
+    const { job, visual, audio } = source;
+    const baseName =
+      [project.metadata.title, job.design.name, variant]
+        .join("-")
+        .normalize("NFC")
+        .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+        .slice(0, 120) || "video";
+    const suggestedName = baseName + "." + container;
+    let fileHandle: SaveFileHandle | undefined;
+    const picker = (window as SaveFilePickerWindow).showSaveFilePicker;
+    if (typeof picker === "function") {
+      try {
+        fileHandle = await picker({
+          suggestedName,
+          types: [
+            {
+              description: container === "mp4" ? "MP4 video" : "WebM video",
+              accept: { ["video/" + container]: ["." + container] },
+            },
+          ],
+        });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError")
+          return;
+      }
+    }
     const controller = new AbortController();
     running.current = controller;
     const { signal } = controller;
-    const { job, visual, audio } = source;
     const videoSrc = URL.createObjectURL(visual);
     const audioSrc = visual === audio ? videoSrc : URL.createObjectURL(audio);
+    let fileWritable: SaveFileWritable | undefined;
+    let streamClosed = false;
     setProgress(0);
     setMessage("");
     setResult(undefined);
@@ -297,6 +390,7 @@ export function VideoDownload({
         ),
       );
       signal.throwIfAborted();
+      if (fileHandle) fileWritable = await fileHandle.createWritable();
       const props = { ...job, videoSrc, audioSrc };
       const encoded = await renderMediaOnWeb({
         composition: {
@@ -319,28 +413,47 @@ export function VideoDownload({
         muted: shouldCopy,
         hardwareAcceleration,
         pageResponsiveness: "high",
+        ...(fileWritable && !shouldCopy
+          ? { outputWritable: fileWritable }
+          : {}),
         signal,
         onProgress: ({ progress }) => {
           if (!signal.aborted) setProgress(progress);
         },
       });
-      let blob = await encoded.getBlob();
-      if (shouldCopy) {
+      if (fileWritable && !shouldCopy) {
+        streamClosed = true;
+        signal.throwIfAborted();
+        setMessage("Saved " + fileHandle!.name + ".");
+      } else if (fileWritable && shouldCopy) {
+        const videoBlob = await encoded.getBlob();
         setMessage("Copying original audio…");
-        blob = await muxOriginalAudio(blob, audio, container, signal);
-        setMessage("");
+        await muxOriginalAudio(
+          videoBlob,
+          audio,
+          container,
+          signal,
+          fileWritable,
+        );
+        streamClosed = true;
+        signal.throwIfAborted();
+        setMessage("Saved " + fileHandle!.name + ".");
+      } else {
+        let blob = await encoded.getBlob();
+        if (shouldCopy) {
+          setMessage("Copying original audio…");
+          blob = await muxOriginalAudio(blob, audio, container, signal);
+          setMessage("");
+        }
+        signal.throwIfAborted();
+        setResult({
+          url: URL.createObjectURL(blob),
+          name: suggestedName,
+        });
       }
-      signal.throwIfAborted();
-      const name = [project.metadata.title, job.design.name, variant]
-        .join("-")
-        .normalize("NFC")
-        .replace(/[^\p{L}\p{N}_-]+/gu, "-")
-        .slice(0, 120);
-      setResult({
-        url: URL.createObjectURL(blob),
-        name: name + "." + container,
-      });
     } catch (error) {
+      if (fileWritable && !streamClosed)
+        await fileWritable.abort().catch(() => undefined);
       if (!signal.aborted) {
         const detail = error instanceof Error ? error.message : String(error);
         setMessage(
@@ -350,6 +463,8 @@ export function VideoDownload({
         );
       }
     } finally {
+      if (fileWritable && !streamClosed && signal.aborted)
+        await fileWritable.abort().catch(() => undefined);
       URL.revokeObjectURL(videoSrc);
       if (audioSrc !== videoSrc) URL.revokeObjectURL(audioSrc);
       running.current = null;
@@ -360,123 +475,134 @@ export function VideoDownload({
   return (
     <section className="export-jobs">
       <h2>Render and download video</h2>
-      <label>
-        Design
-        <select
-          value={design?.id ?? ""}
-          disabled={progress !== undefined}
-          onChange={(event) => setDesignId(event.target.value)}
-        >
-          {settings.designs.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Output variant
-        <select
-          value={variant}
-          disabled={progress !== undefined}
-          onChange={(event) =>
-            setVariant(
-              videoSettingsSchema.shape.variant.parse(event.target.value),
-            )
-          }
-        >
-          {Object.entries(videoVariants).map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <fieldset disabled={progress !== undefined}>
-        <legend>File settings</legend>
+      <div className="export-controls">
         <label>
-          Container{" "}
+          Design
           <select
-            value={container}
-            onChange={(event) => {
-              const next = event.target.value as Container;
-              setContainer(next);
-              setCodec(undefined);
-            }}
+            value={design?.id ?? ""}
+            disabled={progress !== undefined}
+            onChange={(event) => setDesignId(event.target.value)}
           >
-            <option value="mp4">MP4</option>
-            <option value="webm">WebM</option>
-          </select>
-        </label>
-        <label>
-          Video codec{" "}
-          <select
-            value={codec}
-            onChange={(event) => {
-              setContainer(container);
-              setCodec(event.target.value as Codec);
-            }}
-          >
-            {codecs[container].map((item) => (
-              <option key={item} value={item}>
-                {item.toUpperCase()} ·{" "}
-                {codecSupport?.key === codecKey
-                  ? (codecSupport.entries[item] ?? "Unknown")
-                  : "Checking…"}
+            {settings.designs.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
               </option>
             ))}
           </select>
         </label>
         <label>
-          Resolution{" "}
+          Output variant
           <select
-            value={scale}
-            onChange={(event) => setScale(Number(event.target.value))}
+            value={variant}
+            disabled={progress !== undefined}
+            onChange={(event) =>
+              setVariant(
+                videoSettingsSchema.shape.variant.parse(event.target.value),
+              )
+            }
           >
-            <option value={1}>1080p</option>
-            <option value={2}>4K</option>
+            {Object.entries(videoVariants).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
           </select>
         </label>
-        <label>
-          Frame rate{" "}
-          <select
-            value={rate}
-            onChange={(event) => setRate(event.target.value)}
-          >
-            <option value="auto">Auto</option>
-            {[24000 / 1001, 24, 25, 30000 / 1001, 30, 50, 60000 / 1001, 60].map(
-              (value) => (
+      </div>
+      <fieldset disabled={progress !== undefined}>
+        <legend>File settings</legend>
+        <div className="export-controls">
+          <label>
+            Container{" "}
+            <select
+              value={container}
+              onChange={(event) => {
+                const next = event.target.value as Container;
+                setContainer(next);
+                setCodec(undefined);
+              }}
+            >
+              <option value="mp4">MP4</option>
+              <option value="webm">WebM</option>
+            </select>
+          </label>
+          <label>
+            Video codec{" "}
+            <select
+              value={codec}
+              onChange={(event) => {
+                setContainer(container);
+                setCodec(event.target.value as Codec);
+              }}
+            >
+              {codecs[container].map((item) => (
+                <option key={item} value={item}>
+                  {item.toUpperCase()} ·{" "}
+                  {codecSupport?.key === codecKey
+                    ? (codecSupport.entries[item] ?? "Unknown")
+                    : "Checking…"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Resolution{" "}
+            <select
+              value={scale}
+              onChange={(event) => setScale(Number(event.target.value))}
+            >
+              <option value={1}>1080p</option>
+              <option value={2}>4K</option>
+            </select>
+          </label>
+          <label>
+            Frame rate{" "}
+            <select
+              value={rate}
+              onChange={(event) => setRate(event.target.value)}
+            >
+              <option value="auto">Auto</option>
+              {[
+                24000 / 1001,
+                24,
+                25,
+                30000 / 1001,
+                30,
+                50,
+                60000 / 1001,
+                60,
+              ].map((value) => (
                 <option value={value} key={value}>
                   {Number(value.toFixed(3))} fps
                 </option>
-              ),
-            )}
-          </select>
-        </label>
-        <label>
-          Video quality{" "}
-          <select
-            value={quality}
-            onChange={(event) => setQuality(event.target.value)}
-          >
-            <option value="medium">Standard</option>
-            <option value="high">High</option>
-            <option value="custom">Custom bitrate</option>
-          </select>
-        </label>
-        {quality === "custom" && (
-          <label>
-            Video bitrate (Mb/s){" "}
-            <input
-              type="number"
-              min={1}
-              max={200}
-              value={bitrate}
-              onChange={(event) => setBitrate(Number(event.target.value))}
-            />
+              ))}
+            </select>
           </label>
-        )}
-        <label>
+          <label>
+            Video quality{" "}
+            <select
+              value={quality}
+              onChange={(event) => setQuality(event.target.value)}
+            >
+              <option value="medium">Standard</option>
+              <option value="high">High</option>
+              <option value="custom">Custom bitrate</option>
+            </select>
+          </label>
+          {quality === "custom" && (
+            <label>
+              Video bitrate (Mb/s){" "}
+              <input
+                type="number"
+                min={1}
+                max={200}
+                value={bitrate}
+                onChange={(event) => setBitrate(Number(event.target.value))}
+              />
+            </label>
+          )}
+        </div>
+        <label className="check export-check">
           <input
             type="checkbox"
             checked={copyAudio}
@@ -485,7 +611,7 @@ export function VideoDownload({
           Copy audio when possible
         </label>
         {source && (
-          <p>
+          <p className="export-summary">
             {width * scale} × {height * scale} ·{" "}
             {fpsPending
               ? "Reading source FPS…"
@@ -520,39 +646,43 @@ export function VideoDownload({
         </button>
         {support?.key === supportKey && <p role="status">{support.message}</p>}
       </fieldset>
-      {issue && <p>{issue}</p>}
-      <button
-        disabled={
-          !source ||
-          !!fpsPending ||
-          !!fpsUnknown ||
-          audioIssue === undefined ||
-          !entries ||
-          progress !== undefined ||
-          (quality === "custom" && (bitrate < 1 || bitrate > 200))
-        }
-        onClick={() => void render()}
-      >
-        Render video ({container === "webm" ? "WebM" : "MP4"})
-      </button>
-      {progress !== undefined && (
-        <>
-          <progress
-            value={progress}
-            max={1}
-            aria-label="Video render progress"
-          />
-          <button
-            onClick={() => {
-              running.current?.abort();
-              setMessage("Render canceled.");
-            }}
-          >
-            Cancel render
-          </button>
-        </>
-      )}
-      <div aria-live="polite">
+      {issue && <p className="warning">{issue}</p>}
+      <div className="export-actions">
+        <button
+          className="primary"
+          disabled={
+            !source ||
+            !!fpsPending ||
+            !!fpsUnknown ||
+            audioIssue === undefined ||
+            !entries ||
+            progress !== undefined ||
+            (quality === "custom" && (bitrate < 1 || bitrate > 200))
+          }
+          onClick={() => void render()}
+        >
+          Render video ({container === "webm" ? "WebM" : "MP4"})
+        </button>
+        {progress !== undefined && (
+          <div className="export-progress">
+            <progress
+              value={progress}
+              max={1}
+              aria-label="Video render progress"
+            />
+            <strong>{Math.round(progress * 100)}%</strong>
+            <button
+              onClick={() => {
+                running.current?.abort();
+                setMessage("Render canceled.");
+              }}
+            >
+              Cancel render
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="export-status" aria-live="polite">
         {message && <p>{message}</p>}
         {result && (
           <a href={result.url} download={result.name}>

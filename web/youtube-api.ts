@@ -7,6 +7,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 
+const FORMAT_VERSION = 2;
 const execute = promisify(execFile);
 const idPattern = /^[A-Za-z0-9_-]{11}$/;
 export function youtubeId(input: string) {
@@ -60,13 +61,19 @@ async function acquire(
   id: string,
   signal: AbortSignal,
 ) {
-  const target = path.join(cache, Buffer.from(id).toString("hex"));
+  const target = path.join(cache, id);
   const manifest = path.join(target, "source.json");
   try {
     await fs.access(path.join(target, "recording.mp4"));
-    return JSON.parse(await fs.readFile(manifest, "utf8"));
+    const cached = JSON.parse(await fs.readFile(manifest, "utf8")) as {
+      id?: unknown;
+      formatVersion?: unknown;
+    };
+    if (cached?.id === id && cached?.formatVersion === FORMAT_VERSION)
+      return cached;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code && code !== "ENOENT") throw error;
   }
   const temp = await fs.mkdtemp(path.join(cache, ".fetch-"));
   try {
@@ -95,10 +102,12 @@ async function acquire(
         "--js-runtimes",
         "node:" + process.execPath,
         ...(bin ? ["--ffmpeg-location", bin] : []),
-        "--match-filter",
+        "--match-filters",
         "!is_live & availability=public",
+        "-S",
+        "quality,res,fps,hdr:sdr,source,vcodec:h264",
         "-f",
-        "bv[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/b[vcodec^=avc1][acodec^=mp4a]",
+        "bv[height<=2160]+ba/b[acodec!=none]",
         "--merge-output-format",
         "mp4",
         "--write-info-json",
@@ -136,6 +145,7 @@ async function acquire(
     const source = {
       id,
       url,
+      formatVersion: FORMAT_VERSION,
       fingerprint: hash.digest("hex"),
       fetchedAt: new Date().toISOString(),
       ...Object.fromEntries(
@@ -158,7 +168,19 @@ async function acquire(
     };
     await fs.unlink(infoFile);
     await fs.writeFile(path.join(temp, "source.json"), JSON.stringify(source));
-    await fs.rename(temp, target);
+    const stale = path.join(cache, `.stale-${id}-${Date.now()}`);
+    const hadTarget = await fs.access(target).then(
+      () => true,
+      () => false,
+    );
+    if (hadTarget) await fs.rename(target, stale);
+    try {
+      await fs.rename(temp, target);
+    } catch (error) {
+      if (hadTarget) await fs.rename(stale, target).catch(() => undefined);
+      throw error;
+    }
+    if (hadTarget) await fs.rm(stale, { recursive: true, force: true });
     return source;
   } finally {
     await fs.rm(temp, { recursive: true, force: true });
@@ -191,11 +213,7 @@ export async function youtubeApi(
       req.url || "",
     );
     if (media && req.method === "GET") {
-      const file = path.join(
-        cache,
-        Buffer.from(media[1]).toString("hex"),
-        "recording.mp4",
-      );
+      const file = path.join(cache, media[1], "recording.mp4");
       const stat = await fs.stat(file);
       res.writeHead(200, {
         "Content-Type": "video/mp4",
