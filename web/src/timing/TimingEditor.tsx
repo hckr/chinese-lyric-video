@@ -28,6 +28,7 @@ import {
   type CSSProperties,
 } from "react";
 import type { Occurrence, Project } from "../domain.ts";
+import type { AiSettings } from "../app/ai-settings";
 import { applyWeakEstimate } from "./automatic-timing.ts";
 import { defaultTimingSettings, linePinyin } from "../domain.ts";
 import { LyricReading } from "./LyricReading";
@@ -65,6 +66,7 @@ type Props = {
   onSplitAudioReady: (audio: VerifiedSplitAudio | undefined) => void;
   report?: (s: string) => void;
   localFile: File | null;
+  aiSettings: AiSettings;
   onFile: (file: File) => void;
   project: Project;
   active: boolean;
@@ -76,6 +78,8 @@ type Props = {
   onAudioMetadata: (audio: NonNullable<Project["audio"]>) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onRepeat: () => void;
+  repeatDisabled: boolean;
 };
 type Gesture = {
   original: Occurrence;
@@ -89,6 +93,7 @@ type Gesture = {
 export function TimingEditor({
   project: sourceProject,
   localFile,
+  aiSettings,
   onSplitAudioReady,
   onFile,
   active,
@@ -101,6 +106,8 @@ export function TimingEditor({
   report,
   onUndo,
   onRedo,
+  onRepeat,
+  repeatDisabled,
 }: Props) {
   const project = useMemo(
     () => orderGroupedProject(sourceProject),
@@ -532,6 +539,10 @@ export function TimingEditor({
         setLoopEnabled(false);
         audio.toggle();
       }
+      if (value === "k") {
+        setLoopEnabled(false);
+        audio.toggle();
+      }
       if (value === "s") capture("startMs");
       if (value === "e") capture("endMs");
       if (value === "[") step(-1);
@@ -835,6 +846,7 @@ export function TimingEditor({
         onCollapse={() => setAutomaticTimingOpen(false)}
         revealTiming={automaticTimingTrigger}
         project={sourceProject}
+        aiSettings={aiSettings}
         file={audio.file.current}
         duration={duration}
         selectedId={cue?.id}
@@ -932,7 +944,7 @@ export function TimingEditor({
                 >
                   {automaticTimingOpen
                     ? "Hide automatic timing"
-                    : "Regenerate timing…"}
+                    : "Regenerate timing"}
                 </button>
               )}
             </TimingSettings>
@@ -1366,6 +1378,12 @@ export function TimingEditor({
                   phrase={phrase}
                   onMissingReading={(wordId) => onReview(cue.id, wordId)}
                 />
+                {phrase.words.some((word) => !word.pinyin.trim()) && (
+                  <p className="missing-pinyin-note">
+                    “???” marks a word with no Pinyin yet — click it to edit the
+                    reading.
+                  </p>
+                )}
                 {(phrase.translation.en || englishLyric(phrase.lyricKey)) && (
                   <p>{phrase.translation.en || phrase.lyricKey}</p>
                 )}
@@ -1419,6 +1437,13 @@ export function TimingEditor({
                   {nextReviewId && (
                     <span className="timing-review-next"> → Next</span>
                   )}
+                </button>
+                <button
+                  disabled={repeatDisabled}
+                  aria-haspopup="dialog"
+                  onClick={onRepeat}
+                >
+                  Repeat occurrence
                 </button>
               </div>
               {(!available || !validTiming(cue, duration)) && (
@@ -1475,18 +1500,21 @@ export function TimingEditor({
                     )
                   }
                 >
+                  Reset timing
+                </button>
+                <p className="muted">
                   {resetOutsideAudio
-                    ? "Reset reference outside loaded audio"
+                    ? "Reset reference is outside the loaded audio."
                     : canReset
                       ? cue.reviewedTiming
-                        ? "Reset to last reviewed"
-                        : "Reset to automatic"
+                        ? "Resets to the last reviewed timing."
+                        : "Resets to the automatic timing."
                       : resetTarget
                         ? cue.reviewedTiming
-                          ? "Already at reviewed timing"
-                          : "Already at automatic timing"
-                        : "No reset reference"}
-                </button>
+                          ? "Already at the reviewed timing."
+                          : "Already at the automatic timing."
+                        : "No reset reference."}
+                </p>
               </div>
               <div className="timing-diagnostics">
                 {cue.timingIssue &&
@@ -1572,7 +1600,7 @@ export function TimingEditor({
                       )
                     }
                   >
-                    Use latest automatic suggestion
+                    Use automatic timing
                   </button>
                 )}
               </div>
@@ -1591,9 +1619,10 @@ export function TimingEditor({
         </section>
       </div>
       <p className="timing-shortcuts">
-        Space: play/pause · S/E: capture start/end · ←/→: seek 100 ms (Shift: 1
-        s) · Alt+←/→: nudge selected target 10 ms (Shift: 100 ms) · [/]:
-        previous/next · ⌘/Ctrl+Z: undo. Shortcuts are inactive while typing.
+        Space / K: play/pause · S/E: capture start/end · ←/→: seek 100 ms
+        (Shift: 1 s) · Alt+←/→: nudge selected target 10 ms (Shift: 100 ms) ·
+        [/]: previous/next · ⌘/Ctrl+Z: undo. Shortcuts are inactive while
+        typing.
       </p>
     </div>
   );

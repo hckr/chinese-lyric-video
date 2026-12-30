@@ -1,4 +1,6 @@
 import { youtubeApi } from "./youtube-api.ts";
+import { lyricsApi } from "./lyrics-api.ts";
+import { dictionaryApi } from "./dictionary-api.ts";
 import { execFile } from "node:child_process";
 import { translateLyrics } from "./translation-api.ts";
 import { automaticTiming, cachedTimingModels } from "./timing-api.ts";
@@ -58,6 +60,13 @@ import fs from "node:fs/promises";
         return;
       }
       if (
+        req.url === "/api/lyrics/search" ||
+        req.url?.startsWith("/api/lyrics/search?")
+      ) {
+        void lyricsApi(req, res);
+        return;
+      }
+      if (
         req.url === "/api/render-assets" ||
         req.url?.startsWith("/api/render-assets/")
       ) {
@@ -98,6 +107,10 @@ import fs from "node:fs/promises";
       }
       if (req.url === "/api/automatic-timing") {
         void automaticTiming(req, res, process.cwd());
+        return;
+      }
+      if (req.url === "/api/dictionary/download") {
+        void dictionaryApi(req, res, process.cwd());
         return;
       }
       if (

@@ -68,6 +68,7 @@ export function LyricReading({
                 type="button"
                 className="lyric-reading-pinyin missing-reading"
                 aria-label={`Edit missing Pinyin for ${word.hanzi}`}
+                title="Pinyin missing — click to edit"
                 onClick={() => onMissingReading(word.id)}
               >
                 {part.pinyin}

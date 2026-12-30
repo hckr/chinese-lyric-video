@@ -43,7 +43,7 @@ export function suggestPieces(text: string, words?: string[]): string[] {
         pause = 0;
       }
       current += character;
-      if (/[，。！？；、：,.!?;:]/u.test(character)) pause = current.length;
+      if (/[，。！？；、：,.!?;:\s]/u.test(character)) pause = current.length;
     }
   }
   if (current) result.push(current);

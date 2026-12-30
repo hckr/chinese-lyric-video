@@ -18,6 +18,7 @@ This folder is primarily working context for agents. Keep it discoverable withou
 | Separately proposed app-wide workflow header                                 | [Workflow navigation](react-workbench/features/workflow-navigation/SPEC.md)                                                |
 | Remotion refactor requirements                                               | [react-workbench/REMOTION_REFACTOR.md](react-workbench/REMOTION_REFACTOR.md)                                               |
 | Video designs, preview, export and verification                              | [Video workspace](react-workbench/features/video-workspace/SPEC.md)                                                        |
+| Frontend-only demo song (proposed; song chosen, not implemented)             | [Demo song](react-workbench/features/demo-song/SPEC.md)                                                                    |
 | Acceptance gates and remaining unchecked items                               | [react-workbench/TEST_PLAN.md](react-workbench/TEST_PLAN.md)                                                               |
 
 ## Authority

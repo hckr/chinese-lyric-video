@@ -65,7 +65,7 @@ export function ExportWorkspace({
             }
             openVideo={(tab) => {
               setVideoTab(tab);
-              navigate("Video settings");
+              navigate("Video");
             }}
             project={project}
             file={projectAudio}
@@ -73,145 +73,149 @@ export function ExportWorkspace({
           />
         </div>
       </AssetContext.Provider>
-      <section>
-        <h2>Project &amp; compatibility</h2>
-        <p>
-          {project.phrases.length} phrases · {project.occurrences.length}{" "}
-          ordered occurrences
-        </p>
-        <button
-          onClick={() =>
-            download("song.workbench.json", serializeProject(project, 2))
-          }
-        >
-          Download project JSON
-        </button>
-        <details className="legacy-export">
-          <summary>Legacy TypeScript export</summary>
-          {conflictingLyrics(project).length > 0 && (
-            <p role="alert">
-              Resolve conflicting duplicate lyrics before TypeScript export:{" "}
-              {conflictingLyrics(project).join(", ")}
-            </p>
-          )}
-          <ul className="warnings">
-            {warnings.map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ul>
-          {warnings.length > 0 && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={allowDraft}
-                onChange={(e) => setAllowDraft(e.target.checked)}
-              />
-              I have read the warnings. Export an incomplete draft preserving my
-              data.
-            </label>
-          )}
+      <div className="export-secondary">
+        <section>
+          <h2>Project &amp; compatibility</h2>
+          <p>
+            {project.phrases.length} phrases · {project.occurrences.length}{" "}
+            ordered occurrences
+          </p>
           <button
-            className="primary"
-            disabled={
-              conflictingLyrics(project).length > 0 ||
-              (warnings.length > 0 && !allowDraft)
-            }
             onClick={() =>
-              act(() => download("Song.ts", exportLegacy(project)))
+              download("song.workbench.json", serializeProject(project, 2))
             }
           >
-            Download legacy TypeScript
+            Download project JSON
           </button>
-          <p>
-            Manually place the downloaded module in src/ and reference it in the
-            existing composition. Nothing is overwritten automatically.
-            Unassigned timing exports as explicit zero placeholders.
-          </p>
-          <h3>Legacy song output</h3>
-          <pre>
-            {conflictingLyrics(project).length
-              ? "Resolve duplicate lyric conflicts to preview TypeScript."
-              : exportLegacy(project)}
-          </pre>
-        </details>
-      </section>
-      <section>
-        <h2>Sources &amp; credits</h2>
-        {Object.entries({
-          Song: project.metadata,
-          Recording: project.recordingSource,
-          Lyrics: project.lyricsSource,
-        }).map(
-          ([label, values]) =>
-            values && (
-              <div key={label}>
-                <h3>{label}</h3>
-                <dl>
-                  {Object.entries(values).map(([key, value]) => (
-                    <div key={key}>
-                      <dt>
-                        {creditLabels[key] ??
-                          key[0]?.toUpperCase() + key.slice(1)}
-                      </dt>
-                      <dd>
-                        {typeof value === "string" &&
-                        /^https?:\/\//i.test(value) ? (
-                          <a href={value} target="_blank" rel="noreferrer">
-                            {value}
-                          </a>
-                        ) : (
-                          String(value)
-                        )}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            ),
-        )}
-        {project.editionTiming && (
-          <details>
-            <summary>LRCLIB cues ({project.editionTiming.cues.length})</summary>
-            <p>
-              Edition {project.editionTiming.editionId} · Recording SHA-256{" "}
-              {project.editionTiming.fingerprint}
-            </p>
-            {project.editionTiming.credits?.map((c) => (
-              <div key={c.id}>
-                <a href={c.url}>
-                  {c.track} · {c.artist} · LRCLIB {c.id}
-                </a>{" "}
-                · {c.album} · {c.duration}s · {c.fetchedAt}
-                {!!c.cues?.length && (
-                  <details>
-                    <summary>Original edition timestamps</summary>
-                    <pre>
-                      {c.cues
-                        .map((c) => cueTime(c.startMs) + " " + c.text)
-                        .join("\n")}
-                    </pre>
-                  </details>
-                )}
-              </div>
-            ))}
-            {project.editionTiming.credits && (
-              <ul>
-                {project.editionTiming.pieces.map((p) => (
-                  <li key={p.id}>
-                    {p.text} · lyrics {p.sourceId}{" "}
-                    {p.timingSourceId && "· timing " + p.timingSourceId}
-                  </li>
-                ))}
-              </ul>
+          <details className="legacy-export">
+            <summary>Legacy TypeScript export</summary>
+            {conflictingLyrics(project).length > 0 && (
+              <p role="alert">
+                Resolve conflicting duplicate lyrics before TypeScript export:{" "}
+                {conflictingLyrics(project).join(", ")}
+              </p>
             )}
+            <ul className="warnings">
+              {warnings.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ul>
+            {warnings.length > 0 && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={allowDraft}
+                  onChange={(e) => setAllowDraft(e.target.checked)}
+                />
+                I have read the warnings. Export an incomplete draft preserving
+                my data.
+              </label>
+            )}
+            <button
+              className="primary"
+              disabled={
+                conflictingLyrics(project).length > 0 ||
+                (warnings.length > 0 && !allowDraft)
+              }
+              onClick={() =>
+                act(() => download("Song.ts", exportLegacy(project)))
+              }
+            >
+              Download legacy TypeScript
+            </button>
+            <p>
+              Manually place the downloaded module in src/ and reference it in
+              the existing composition. Nothing is overwritten automatically.
+              Unassigned timing exports as explicit zero placeholders.
+            </p>
+            <h3>Legacy song output</h3>
             <pre>
-              {project.editionTiming.cues
-                .map((c) => cueTime(c.startMs) + " " + c.text)
-                .join("\n")}
+              {conflictingLyrics(project).length
+                ? "Resolve duplicate lyric conflicts to preview TypeScript."
+                : exportLegacy(project)}
             </pre>
           </details>
-        )}
-      </section>
+        </section>
+        <section>
+          <h2>Sources &amp; credits</h2>
+          {Object.entries({
+            Song: project.metadata,
+            Recording: project.recordingSource,
+            Lyrics: project.lyricsSource,
+          }).map(
+            ([label, values]) =>
+              values && (
+                <div key={label}>
+                  <h3>{label}</h3>
+                  <dl>
+                    {Object.entries(values).map(([key, value]) => (
+                      <div key={key}>
+                        <dt>
+                          {creditLabels[key] ??
+                            key[0]?.toUpperCase() + key.slice(1)}
+                        </dt>
+                        <dd>
+                          {typeof value === "string" &&
+                          /^https?:\/\//i.test(value) ? (
+                            <a href={value} target="_blank" rel="noreferrer">
+                              {value}
+                            </a>
+                          ) : (
+                            String(value)
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ),
+          )}
+          {project.editionTiming && (
+            <details>
+              <summary>
+                LRCLIB cues ({project.editionTiming.cues.length})
+              </summary>
+              <p>
+                Edition {project.editionTiming.editionId} · Recording SHA-256{" "}
+                {project.editionTiming.fingerprint}
+              </p>
+              {project.editionTiming.credits?.map((c) => (
+                <div key={c.id}>
+                  <a href={c.url}>
+                    {c.track} · {c.artist} · LRCLIB {c.id}
+                  </a>{" "}
+                  · {c.album} · {c.duration}s · {c.fetchedAt}
+                  {!!c.cues?.length && (
+                    <details>
+                      <summary>Original edition timestamps</summary>
+                      <pre>
+                        {c.cues
+                          .map((c) => cueTime(c.startMs) + " " + c.text)
+                          .join("\n")}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              ))}
+              {project.editionTiming.credits && (
+                <ul>
+                  {project.editionTiming.pieces.map((p) => (
+                    <li key={p.id}>
+                      {p.text} · lyrics {p.sourceId}{" "}
+                      {p.timingSourceId && "· timing " + p.timingSourceId}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <pre>
+                {project.editionTiming.cues
+                  .map((c) => cueTime(c.startMs) + " " + c.text)
+                  .join("\n")}
+              </pre>
+            </details>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

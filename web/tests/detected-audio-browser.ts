@@ -44,7 +44,7 @@ export async function detectedAudioAcceptance(
     ),
     null,
   );
-  await click("Repeat");
+  await click("Repeat occurrence");
   await click("Add repeat");
   assert.equal(
     (await read()).occurrences.filter((o) => o.detectedFromAudio).length,

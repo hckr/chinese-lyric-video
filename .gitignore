@@ -15,8 +15,6 @@ __pycache__/
 .pytest_cache/
 python-src/venv/
 
-.agents/skills/developing-with-streamlit
-.claude/skills/developing-with-streamlit
 /.agents/skills/remotion-*
 /.claude/skills/remotion-*
 

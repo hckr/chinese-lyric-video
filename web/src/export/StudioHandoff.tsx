@@ -190,6 +190,10 @@ export function StudioHandoff({
   return (
     <section className="export-jobs">
       <h2>Prepare for Remotion Studio</h2>
+      <p>
+        Use this when the browser render cannot do the job, or you want the full
+        Remotion Studio pipeline — it prepares props files you open in Studio.
+      </p>
       <div
         className="export-matrix"
         role="region"

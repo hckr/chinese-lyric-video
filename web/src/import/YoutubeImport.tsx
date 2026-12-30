@@ -17,6 +17,8 @@ export function YoutubeImport({
   title,
   artist,
   recording,
+  hasDraft,
+  onDiscardDraft,
   onRecording,
   onLyrics,
 }: {
@@ -26,6 +28,8 @@ export function YoutubeImport({
   title: string;
   artist: string;
   recording?: Recording;
+  hasDraft: boolean;
+  onDiscardDraft: () => void;
   onRecording: (r: Recording, f: File) => void;
   onLyrics: (
     text: string,
@@ -39,6 +43,7 @@ export function YoutubeImport({
     [rows, setRows] = useState<Awaited<ReturnType<typeof findLyrics>>>([]);
   const [reviewed, setReviewed] = useState<number[]>([]);
   const [comparing, setComparing] = useState(false);
+  const [confirmingRefetch, setConfirmingRefetch] = useState(false);
   const disclosure = useRef<HTMLDetailsElement>(null);
   const applyRecording = useRef(onRecording);
   applyRecording.current = onRecording;
@@ -77,6 +82,13 @@ export function YoutubeImport({
     }
   }
   async function load() {
+    // Fetching another song discards the current draft — lyrics, audio and
+    // any transcription in progress — so ask first when there is one.
+    if (hasDraft && !confirmingRefetch) {
+      setConfirmingRefetch(true);
+      return;
+    }
+    setConfirmingRefetch(false);
     controller.current?.abort();
     const download = new AbortController();
     controller.current = download;
@@ -118,15 +130,43 @@ export function YoutubeImport({
             controller.current?.abort();
             visit.current++;
             setUrl(e.target.value);
+            setConfirmingRefetch(false);
             setReviewed([]);
             setRows([]);
             setMessage("");
           }}
         />
       </label>
-      <button disabled={!url.trim()} onClick={() => void load()}>
+      <button
+        disabled={!url.trim() || confirmingRefetch}
+        onClick={() => void load()}
+      >
         Fetch song
       </button>
+      {confirmingRefetch && (
+        <div
+          className="youtube-refetch-warning"
+          role="alertdialog"
+          aria-label="Discard current import?"
+        >
+          <p>
+            Fetching a new song will discard the current lyrics, audio and any
+            transcription in progress.
+          </p>
+          <div className="actions">
+            <button
+              className="primary"
+              onClick={() => {
+                onDiscardDraft();
+                void load();
+              }}
+            >
+              Discard and fetch
+            </button>
+            <button onClick={() => setConfirmingRefetch(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
       {recording && (
         <>
           <p>

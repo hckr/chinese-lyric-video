@@ -14,14 +14,20 @@ test("reviewed LRCLIB credits and original recording metadata survive project ex
     plainLyrics: "你好\n你好",
     instrumental: false,
   };
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json([
+  const requested: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (...args: unknown[]) => {
+    requested.push(args[0]);
+    return Response.json([
       { ...common, id: 1, duration: 260 },
       { ...common, id: 2, duration: 200 },
       { ...common, id: 3, duration: 199, instrumental: true },
-    ]),
-  );
+    ]);
+  });
   const matches = await findLyrics("歌", "演唱者", 199);
+  assert.ok(
+    String(requested[0]).startsWith("/api/lyrics/search?track_name="),
+    `lyrics search goes through the server, got ${String(requested[0])}`,
+  );
   assert.deepEqual(
     matches.map((x) => x.credit.id),
     [2, 1],

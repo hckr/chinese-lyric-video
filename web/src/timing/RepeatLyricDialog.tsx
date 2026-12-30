@@ -32,7 +32,7 @@ export function RepeatLyricDialog({
           if (selected) onConfirm(selected);
         }}
       >
-        <h2 id="repeat-title">Repeat a lyric</h2>
+        <h2 id="repeat-title">Repeat occurrence</h2>
         <p>
           Copy the original appearance’s timing and shared translation. The
           overlap warning is expected; move the repeat on the timeline.

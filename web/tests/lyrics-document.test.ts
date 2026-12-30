@@ -56,6 +56,10 @@ test("mixed lyric limits count Han characters and whole Latin words", () => {
   const pieces = suggestPieces(source);
   assert.ok(pieces.length >= 3);
   assert.ok(validPieces(source, pieces));
+  assert.deepEqual(
+    suggestPieces("讓過去再來一遍 讓所有從頭出現").map((p) => p.trim()),
+    ["讓過去再來一遍", "讓所有從頭出現"],
+  );
 });
 test("snapshot patches target the correct repeated chorus and reject changed context", () => {
   const lines = linesFrom("[Chorus]\n甲\n乙\n[Chorus]\n甲\n乙");

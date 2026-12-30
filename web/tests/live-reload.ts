@@ -84,7 +84,7 @@ try {
   await fs.writeFile(
     app,
     (await fs.readFile(app, "utf8")).replace(
-      "Translate & review",
+      "Saved in this browser only",
       "Auto-reload verified",
     ),
   );

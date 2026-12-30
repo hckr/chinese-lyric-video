@@ -38,6 +38,8 @@ import {
   valueSchema,
   vocabularySchema,
 } from "./translation-schema.ts";
+import type { AiSettings, TranslationCatalog } from "../app/ai-settings";
+import { translationProviderLabel } from "../app/ai-settings";
 
 const responseDraft = z.object({
   kind: z.literal("draft"),
@@ -58,11 +60,10 @@ const issueText = {
     "This lyric and its context exceed the model’s request limit. Choose a model with more capacity or shorten song notes.",
   access:
     "The provider denied access. Check the API key and project permissions.",
-  model:
-    "The provider could not find the configured model. Check Model settings.",
+  model: "The provider could not find the configured model. Check AI settings.",
   request:
     "The provider rejected the request. Check model support for structured JSON output.",
-  configuration: "Provider setup failed. Check the API key and Model settings.",
+  configuration: "Provider setup failed. Check the API key and AI settings.",
   zero_quota:
     "This model has zero allowance for the requested operation. Choose another model.",
   daily_quota:
@@ -135,18 +136,23 @@ export function TranslateLyrics({
   report,
   project,
   phrase,
+  aiSettings,
+  translationCatalog,
+  catalogLoaded,
   exchanges,
   setExchanges,
   update,
   apply,
   selectPhrase,
-  secondaryAction,
   children,
 }: {
   report?: (s: string) => void;
   hidden: boolean;
   project: Project;
   phrase: Phrase | undefined;
+  aiSettings: AiSettings;
+  translationCatalog: TranslationCatalog;
+  catalogLoaded: boolean;
   exchanges: TranslationExchange[];
   setExchanges: Dispatch<SetStateAction<TranslationExchange[]>>;
   update: (
@@ -155,17 +161,44 @@ export function TranslateLyrics({
   ) => void;
   apply: (edit: (project: Project) => Project) => void;
   selectPhrase: (phrase: Phrase) => void;
-  secondaryAction: ReactNode;
   children: (preview: DraftPreview, reviewActions: ReactNode) => ReactNode;
 }) {
   const work = translationState(project);
-  const [settings, setSettings] = useState(work.settings);
-  type Provider = "Gemini" | "Groq";
-  const [catalog, setCatalog] = useState<Partial<Record<Provider, string[]>>>(
-    {},
-  );
-  const [availability, setAvailability] = useState<string | null>(null);
-  const provider = settings.provider ?? "Gemini";
+  // Provider and model come from the one global AI setting; only the
+  // per-run options (thinking effort, structured output, song notes) live
+  // here. A run still records the provider and model it used in the project.
+  const provider = aiSettings.translationProvider;
+  const [options, setOptions] = useState(() => ({
+    thinkingEffort:
+      work.settings.provider === aiSettings.translationProvider &&
+      work.settings.model === aiSettings.translationModel
+        ? work.settings.thinkingEffort
+        : undefined,
+    structured: work.settings.structured,
+    notes: work.settings.notes,
+  }));
+  const settings = {
+    ...options,
+    provider,
+    model: aiSettings.translationModel,
+  };
+  const catalog = translationCatalog;
+  const availability = !catalogLoaded
+    ? null
+    : Object.keys(catalog).length
+      ? ""
+      : "Configure GROQ_API_KEY or GEMINI_API_KEY to translate.";
+  const providerModel = useRef([provider, aiSettings.translationModel]);
+  useEffect(() => {
+    const [previousProvider, previousModel] = providerModel.current;
+    if (
+      previousProvider !== provider ||
+      previousModel !== aiSettings.translationModel
+    ) {
+      providerModel.current = [provider, aiSettings.translationModel];
+      setOptions((o) => ({ ...o, thinkingEffort: undefined }));
+    }
+  }, [provider, aiSettings.translationModel]);
   const [counts, setCounts] = useState({ ready: 0, total: 0 });
   const [eta, setEta] = useState<number>();
   const [retryAt, setRetryAt] = useState(0);
@@ -178,30 +211,6 @@ export function TranslateLyrics({
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [retryAt]);
-  const hasSavedSettings = useRef(Boolean(project.translationWork));
-  hasSavedSettings.current = Boolean(project.translationWork);
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/translation/providers", { signal: controller.signal })
-      .then(async (r) => {
-        if (!r.ok) throw Error();
-        const data = await r.json();
-        if (controller.signal.aborted) return;
-        setCatalog(data);
-        setAvailability(
-          Object.keys(data).length
-            ? ""
-            : "Configure GROQ_API_KEY or GEMINI_API_KEY to translate.",
-        );
-        if (!hasSavedSettings.current && data.Groq?.length)
-          setSettings((s) => ({ ...s, provider: "Groq", model: data.Groq[0] }));
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setAvailability("Could not check local translation providers.");
-      });
-    return () => controller.abort();
-  }, []);
   const [scope, setScope] = useState<"song" | "lyric">("lyric");
   const [chosen, setChosen] = useState<Stage[]>([...stages]);
   const [revisionTarget, setRevisionTarget] = useState<{
@@ -1119,49 +1128,10 @@ export function TranslateLyrics({
     <div hidden={hidden}>
       <div className="translation-toolbar">
         <div className="actions wrap">
-          <label>
-            Provider{" "}
-            <select
-              disabled={running || !Object.keys(catalog).length}
-              value={provider}
-              onChange={(e) => {
-                const name = e.target.value as Provider;
-                setSettings({
-                  ...settings,
-                  provider: name,
-                  thinkingEffort: undefined,
-                  model: catalog[name]![0],
-                });
-              }}
-            >
-              {(["Groq", "Gemini"] as const).map((name) => (
-                <option disabled={!catalog[name]} key={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Translation model{" "}
-            <select
-              disabled={running || !catalog[provider]}
-              value={settings.model}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  model: e.target.value,
-                  thinkingEffort: undefined,
-                })
-              }
-            >
-              {(catalog[provider] || []).map((model) => (
-                <option key={model}>{model}</option>
-              ))}
-              {!catalog[provider]?.includes(settings.model) && (
-                <option>{settings.model}</option>
-              )}
-            </select>
-          </label>
+          <span className="translation-provider-note">
+            {translationProviderLabel(provider)} · {settings.model}{" "}
+            <small>(change in AI settings)</small>
+          </span>
           {provider === "Groq" && (
             <label>
               Thinking effort
@@ -1169,8 +1139,8 @@ export function TranslateLyrics({
                 value={settings.thinkingEffort ?? ""}
                 disabled={running || !catalog[provider]}
                 onChange={(e) =>
-                  setSettings({
-                    ...settings,
+                  setOptions({
+                    ...options,
                     thinkingEffort: e.target.value
                       ? effortSchema.parse(e.target.value)
                       : undefined,
@@ -1211,8 +1181,7 @@ export function TranslateLyrics({
               className={song.length ? undefined : "primary"}
               onClick={() => selectPhrase(draftedLyrics[0])}
             >
-              Review drafts for {draftedLyrics.length}{" "}
-              {draftedLyrics.length === 1 ? "lyric" : "lyrics"}
+              Go to first draft
             </button>
           )}
           {fillDrafts.length > 0 && (
@@ -1232,7 +1201,6 @@ export function TranslateLyrics({
               {eligibleFill.length === 1 ? "draft" : "drafts"}
             </button>
           )}
-          {secondaryAction}
           <details className="translation-options">
             <summary>Translation options</summary>
             <fieldset disabled={running}>
@@ -1266,28 +1234,13 @@ export function TranslateLyrics({
                 </label>
               ))}
               <details>
-                <summary>Model settings</summary>
-                <label>
-                  Model{" "}
-                  <input
-                    disabled={provider === "Groq"}
-                    value={settings.model}
-                    maxLength={150}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        model: e.target.value,
-                        thinkingEffort: undefined,
-                      })
-                    }
-                  />
-                </label>
+                <summary>Output settings</summary>
                 <label>
                   <input
                     type="checkbox"
                     checked={settings.structured}
                     onChange={(e) =>
-                      setSettings({ ...settings, structured: e.target.checked })
+                      setOptions({ ...options, structured: e.target.checked })
                     }
                   />{" "}
                   Use structured JSON output
@@ -1298,7 +1251,7 @@ export function TranslateLyrics({
                     value={settings.notes}
                     maxLength={12000}
                     onChange={(e) =>
-                      setSettings({ ...settings, notes: e.target.value })
+                      setOptions({ ...options, notes: e.target.value })
                     }
                   />
                 </label>

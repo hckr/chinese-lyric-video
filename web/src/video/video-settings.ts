@@ -253,7 +253,8 @@ export function jobMedia(
   if (!audio)
     throw Error(
       "Relink soundtrack: " +
-        (settings?.soundtrack?.name ?? project.audio?.name ?? "song media"),
+        (settings?.soundtrack?.name ?? project.audio?.name ?? "song media") +
+        " — no audio file is attached. Attach the song audio in Timing to render with sound.",
     );
   const visual = design.asset
     ? files.get(design.asset.id)

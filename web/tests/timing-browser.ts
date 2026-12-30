@@ -57,7 +57,7 @@ export async function timingAcceptance(
   await click("Translate");
   assert.equal(
     await page.evaluate(() => document.querySelector("h1")!.textContent),
-    "Translate & review",
+    "Translations",
   );
   await page.evaluate(() =>
     document
@@ -798,7 +798,7 @@ export async function timingAcceptance(
   assert.equal(saved.occurrences[1].startMs, 23000);
   assert.equal(saved.occurrences[1].endMs, 24750);
   assert.deepEqual(saved.phrases, fixture.phrases);
-  await click("Export data");
+  await click("Export");
   await page.evaluate(() => {
     const legacy = document.querySelector<HTMLDetailsElement>(".legacy-export");
     if (legacy) legacy.open = true;
@@ -838,8 +838,7 @@ export async function timingAcceptance(
   await wait(
     () =>
       page.evaluate(
-        () =>
-          document.querySelector("h1")?.textContent === "Translate & review",
+        () => document.querySelector("h1")?.textContent === "Translations",
       ),
     "saved project reload",
   );

@@ -68,7 +68,7 @@ export async function findLyrics(
 ) {
   const query = new URLSearchParams({ track_name: title });
   if (artist) query.set("artist_name", artist);
-  const r = await fetch("https://lrclib.net/api/search?" + query, {
+  const r = await fetch("/api/lyrics/search?" + query, {
     signal: AbortSignal.timeout(15000),
   });
   if (!r.ok) throw Error("Lyrics search unavailable. Retry or paste lyrics.");

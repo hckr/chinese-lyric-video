@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Phrase, Project, phrasesInAppearanceOrder } from "../domain";
 import { lyricCount, lyricLimit } from "../lyric-length";
 
@@ -8,12 +8,14 @@ export function PhraseList({
   setQuery,
   phrase,
   selectPhrase,
+  secondaryAction,
 }: {
   project: Project;
   query: string;
   setQuery: (value: string) => void;
   phrase: Phrase | undefined;
   selectPhrase: (p: Phrase, tokenId?: string, occurrenceId?: string) => void;
+  secondaryAction?: ReactNode;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -35,9 +37,15 @@ export function PhraseList({
   }, [phrase?.id, query]);
   return (
     <section className="phrases">
-      <h2>
-        Unique phrases <small>{project.phrases.length}</small>
-      </h2>
+      <div className="phrase-list-header">
+        <div className="phrase-list-heading">
+          <h2>
+            Lyrics <small>{project.phrases.length}</small>
+          </h2>
+          {secondaryAction}
+        </div>
+        <p className="phrase-list-subtitle muted">(unique lines)</p>
+      </div>
       <label>
         Search
         <input

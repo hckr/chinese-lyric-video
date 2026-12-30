@@ -4,12 +4,14 @@ import { ImportAudioSplits } from "./ImportAudioSplits";
 import { ProjectStructure } from "./ProjectStructure";
 import { TimingConfirmDialog } from "../timing/TimingConfirmDialog";
 import { Project, Snapshot, serializeProject } from "../domain";
+import type { AiSettings } from "../app/ai-settings";
 import type { LyricField } from "./lyric-field.ts";
 import type { EditorHistory } from "../useEditorHistory";
 
 export function ImportWorkspace({
   project,
   screen,
+  aiSettings,
   pendingImportSplits,
   projectAudio,
   splitAudio,
@@ -33,6 +35,7 @@ export function ImportWorkspace({
 }: {
   project: Project | undefined;
   screen: string;
+  aiSettings: AiSettings;
   pendingImportSplits: boolean | undefined;
   projectAudio: File | null;
   splitAudio: VerifiedSplitAudio | undefined;
@@ -111,6 +114,7 @@ export function ImportWorkspace({
                 editor={lyricsInput}
                 active={screen === "Import lyrics"}
                 locked={importLocked}
+                aiSettings={aiSettings}
                 reportAI={setSuggestionProgress}
                 reportAudio={setImportProgress}
                 runImport={runImport}

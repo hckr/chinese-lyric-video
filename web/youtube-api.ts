@@ -8,6 +8,19 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 
 const FORMAT_VERSION = 2;
+// Optional additional CA bundle, named explicitly by the environment
+// that runs the workbench — never by the repo. In sandboxed environments
+// traffic goes through an intercepting egress proxy whose CA is not in
+// yt-dlp's bundled certifi store, so the download fails with
+// CERTIFICATE_VERIFY_FAILED while curl and Python's own clients (which
+// honour SSL_CERT_FILE) succeed. When ADDITIONAL_CA_BUNDLE names a bundle
+// that exists, the download below tells yt-dlp to use the system
+// certificates and pins that bundle as the trust store for the child
+// process only. Verification stays on: this only adds that bundle to the
+// trust store of this one call. When the variable is unset — the normal
+// case, including the owner's machine — no flag is added and no
+// environment variable is set, so yt-dlp verifies exactly as before.
+// Never --no-check-certificate.
 const execute = promisify(execFile);
 const idPattern = /^[A-Za-z0-9_-]{11}$/;
 export function youtubeId(input: string) {
@@ -92,6 +105,13 @@ async function acquire(
       timeout: 600000,
       maxBuffer: 8 * 1024 * 1024,
     };
+    // Exception for one environment only: apply only when the operator
+    // explicitly named an additional CA bundle. Anywhere else this stays
+    // undefined and the download below runs with yt-dlp's defaults,
+    // untouched.
+    const additionalCaBundle = process.env.ADDITIONAL_CA_BUNDLE
+      ? await fs.stat(process.env.ADDITIONAL_CA_BUNDLE).catch(() => undefined)
+      : undefined;
     await execute(
       python,
       [
@@ -99,6 +119,7 @@ async function acquire(
         "yt_dlp",
         "--ignore-config",
         "--no-playlist",
+        ...(additionalCaBundle ? ["--compat-options", "no-certifi"] : []),
         "--js-runtimes",
         "node:" + process.execPath,
         ...(bin ? ["--ffmpeg-location", bin] : []),
@@ -115,7 +136,17 @@ async function acquire(
         "recording.%(ext)s",
         url,
       ],
-      options,
+      {
+        ...options,
+        ...(additionalCaBundle
+          ? {
+              env: {
+                ...process.env,
+                SSL_CERT_FILE: process.env.ADDITIONAL_CA_BUNDLE,
+              },
+            }
+          : {}),
+      },
     ).catch(() => {
       throw Error(
         "Download failed. Check yt-dlp, FFmpeg, and public video availability.",

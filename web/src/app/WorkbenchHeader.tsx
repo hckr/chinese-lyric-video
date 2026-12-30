@@ -4,6 +4,39 @@ import { needsImportSplit } from "../timing/automatic-timing";
 import { History, Project, redo, serializeProject, undo } from "../domain";
 import { timingStatus } from "../timing/timing.ts";
 import type { EditorHistory } from "../useEditorHistory";
+import { AiSettingsMenu } from "./AiSettingsMenu";
+import type { AiSettings, TranslationCatalog } from "./ai-settings";
+import {
+  transcriptionErrorSummary,
+  type TranscriptionJob,
+} from "../import/transcription-job";
+
+// What the header shows for the background transcription job. The ready
+// note hides where the job already reports itself: the Import screen before
+// a project exists, and Timing, where the run announces it reuses the
+// prepared timestamps. An error is always shown, in short plain language,
+// with a retry — the header never truncates it mid-word.
+function headerTranscription(
+  job: TranscriptionJob,
+  project: Project | undefined,
+  screen: string,
+): { text: string; error: boolean; detail: string } | null {
+  if (job.state === "preparing")
+    return { text: "Transcribing audio…", error: false, detail: "" };
+  if (job.state === "error")
+    return {
+      text: transcriptionErrorSummary(job.status),
+      error: true,
+      detail: job.status,
+    };
+  if (
+    job.state === "ready" &&
+    (project || screen !== "Import lyrics") &&
+    screen !== "Timing"
+  )
+    return { text: "Transcription ready", error: false, detail: "" };
+  return null;
+}
 
 export function WorkbenchHeader({
   screen,
@@ -13,6 +46,12 @@ export function WorkbenchHeader({
   translationProgress,
   timingProgress,
   exportProgress,
+  transcriptionJob,
+  onRetryTranscription,
+  aiSettings,
+  onAiSettings,
+  translationCatalog,
+  timingModels,
   saved,
   openWorkspace,
   importing,
@@ -30,6 +69,12 @@ export function WorkbenchHeader({
   translationProgress: string;
   timingProgress: string;
   exportProgress: string;
+  transcriptionJob: TranscriptionJob;
+  onRetryTranscription: () => void;
+  aiSettings: AiSettings;
+  onAiSettings: (patch: Partial<AiSettings>) => void;
+  translationCatalog: TranslationCatalog;
+  timingModels: string[];
   saved: string;
   openWorkspace: (name: string) => void;
   importing: boolean;
@@ -56,16 +101,16 @@ export function WorkbenchHeader({
   }, []);
   const workspaces = [
     ["Import lyrics", "Import"],
-    ["Lyric editor", "Translations"],
+    ["Translations", "Translations"],
     ["Timing", "Timing"],
-    ["Video settings", "Video"],
-    ["Export data", "Export"],
+    ["Video", "Video"],
+    ["Export", "Export"],
   ];
   const activeWorkspace =
     screen === "Song structure" ? "Import lyrics" : screen;
   const counts: Record<string, string> = project
     ? {
-        "Lyric editor":
+        Translations:
           project.phrases.filter((p) => p.review === "reviewed").length +
           "/" +
           project.phrases.length,
@@ -82,12 +127,13 @@ export function WorkbenchHeader({
         .filter(Boolean)
         .join(" · ")
     : "Lyric Workbench";
+  const transcription = headerTranscription(transcriptionJob, project, screen);
   const pendingImportSplits =
     project?.timingRun?.candidates.some(needsImportSplit);
   const jobs: Record<string, string> = {
     "Import lyrics":
       importProgress || suggestionProgress || (pendingImportSplits ? "!" : ""),
-    "Lyric editor":
+    Translations:
       translationProgress ||
       (project?.translationWork?.drafts.length ? "!" : ""),
     Timing:
@@ -101,7 +147,12 @@ export function WorkbenchHeader({
         ))
         ? "!"
         : ""),
-    "Export data": exportProgress,
+    Export: exportProgress,
+  };
+  const attentionLabels: Record<string, string> = {
+    "Import lyrics": "Needs attention: import splits to review",
+    Translations: "Needs attention: translation drafts to review",
+    Timing: "Needs attention: timing to review",
   };
 
   return (
@@ -134,7 +185,11 @@ export function WorkbenchHeader({
             {label}{" "}
             {jobs[name] && (
               <b
-                aria-label={jobs[name] === "!" ? "Needs attention" : jobs[name]}
+                aria-label={
+                  jobs[name] === "!"
+                    ? (attentionLabels[name] ?? "Needs attention")
+                    : jobs[name]
+                }
               >
                 {jobs[name]}
               </b>
@@ -151,7 +206,6 @@ export function WorkbenchHeader({
         >
           {workspaces.map(([name, label]) => (
             <option value={name} key={name}>
-              {jobs[name]}
               {label} {counts[name]}
             </option>
           ))}
@@ -164,6 +218,12 @@ export function WorkbenchHeader({
           .join(" · ")}
       </span>
       <div className="actions">
+        <AiSettingsMenu
+          settings={aiSettings}
+          update={onAiSettings}
+          catalog={translationCatalog}
+          timingModels={timingModels}
+        />
         <button
           disabled={
             importing ||
@@ -199,6 +259,7 @@ export function WorkbenchHeader({
           Redo
         </button>
         <button
+          className="download-project"
           disabled={!project}
           onClick={() =>
             project &&
@@ -208,6 +269,26 @@ export function WorkbenchHeader({
           Download project JSON
         </button>
       </div>
+      {/* A running job gets its own full-width header row (see styles.css),
+          so it can no longer squeeze the actions until Download wraps. */}
+      {transcription && (
+        <span
+          role="status"
+          className={
+            transcription.error
+              ? "header-transcription header-transcription-error"
+              : "header-transcription"
+          }
+          title={transcription.detail || undefined}
+        >
+          {transcription.text}
+          {transcription.error && (
+            <button type="button" onClick={onRetryTranscription}>
+              Retry
+            </button>
+          )}
+        </span>
+      )}
     </header>
   );
 }

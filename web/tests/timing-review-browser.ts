@@ -442,12 +442,12 @@ export async function timingReviewAcceptance(
     (await read()).occurrences.find((o) => o.id === "line-1")!.timingReview,
     "needs-review",
   );
-  await click("Reset to last reviewed");
+  await click("Reset timing");
   assert.equal(
     (await read()).occurrences.find((o) => o.id === "line-1")!.startMs,
     2000,
   );
-  await click("Use latest automatic suggestion");
+  await click("Use automatic timing");
   assert.equal(
     (await read()).occurrences.find((o) => o.id === "line-1")!.timingReview,
     "needs-review",
@@ -1065,7 +1065,7 @@ export async function timingReviewAcceptance(
   );
   assert.deepEqual((await read()).occurrences, padded);
   await click("Play lyric");
-  await click("Lyric editor");
+  await click("Translations");
   assert.equal(
     await page.evaluate(() => document.querySelector("audio")!.paused),
     true,
@@ -1170,15 +1170,17 @@ export async function timingReviewAcceptance(
         const reset = document.querySelector<HTMLButtonElement>(
           '[aria-label="Reset timing for this lyric"]',
         );
+        const note = document.querySelector(".timing-reset .muted");
         return (
           !!reset?.disabled &&
-          reset.textContent?.trim() === "Reset reference outside loaded audio"
+          reset.textContent?.trim() === "Reset timing" &&
+          !!note?.textContent?.includes("outside the loaded audio")
         );
       }),
     "shorter audio disables reset and explains why",
   );
   await loadAudio("long.wav");
-  await click("Reset to last reviewed");
+  await click("Reset timing");
   assert.equal((await read()).occurrences[0].endMs, 2500);
   await upload("groq-timing.json", JSON.stringify(p));
   await click("Timing");

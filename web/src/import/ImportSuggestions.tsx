@@ -10,6 +10,7 @@ import {
   defaultTranslation,
   type TranslationState,
 } from "../translations/translation-schema";
+import { translationProviderLabel } from "../app/ai-settings";
 
 import { validPieces } from "../lyric-length";
 
@@ -47,12 +48,10 @@ export function ImportSuggestions({
   const [catalog, setCatalog] = useState<Partial<Record<Provider, string[]>>>(
     {},
   );
-  const [provider, setProvider] = useState<Provider>(
-    settings?.provider ?? "Gemini",
-  );
-  const [model, setModel] = useState(
-    settings?.model ?? defaultTranslation.settings.model,
-  );
+  // Provider and model come from the one global AI setting, passed in as
+  // settings. There is no per-screen choice any more.
+  const provider = settings?.provider ?? "Gemini";
+  const model = settings?.model ?? defaultTranslation.settings.model;
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -74,29 +73,11 @@ export function ImportSuggestions({
       .then(async (response) => {
         if (!response.ok) throw Error();
         const data = await response.json();
-        if (controller.signal.aborted) return;
-        setCatalog(data);
-        const preferred = settings?.provider;
-        const available =
-          preferred && data[preferred]?.length
-            ? preferred
-            : data.Groq?.length
-              ? "Groq"
-              : data.Gemini?.length
-                ? "Gemini"
-                : undefined;
-        if (available) {
-          setProvider(available);
-          setModel(
-            preferred === available && settings?.model
-              ? settings.model
-              : data[available][0],
-          );
-        }
+        if (!controller.signal.aborted) setCatalog(data);
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [settings]);
+  }, []);
   useEffect(() => {
     onProvider(
       catalog[provider]?.length
@@ -110,10 +91,7 @@ export function ImportSuggestions({
       provider,
       model,
       structured: settings?.structured ?? true,
-      thinkingEffort:
-        provider === settings?.provider && model === settings.model
-          ? settings.thinkingEffort
-          : undefined,
+      thinkingEffort: settings?.thinkingEffort,
       occurrences: rows.map((r) => r.text),
     };
     const key = JSON.stringify([request, lines]);
@@ -255,47 +233,14 @@ export function ImportSuggestions({
         </button>
       )}
       {Object.keys(catalog).length ? (
-        <details className="provider-popover">
-          <summary>
-            {provider} · {model}
-          </summary>
-          <div className="provider-menu">
-            <label>
-              Suggestion provider
-              <select
-                disabled={busy}
-                value={provider}
-                onChange={(e) => {
-                  const p = e.target.value as Provider;
-                  setProvider(p);
-                  setModel(catalog[p]![0]);
-                }}
-              >
-                {[...new Set([provider, ...Object.keys(catalog)])].map((p) => (
-                  <option key={p} disabled={!catalog[p as Provider]?.length}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Suggestion model
-              <select
-                disabled={busy}
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-              >
-                {[...new Set([model, ...(catalog[provider] ?? [])])].map(
-                  (m) => (
-                    <option key={m}>{m}</option>
-                  ),
-                )}
-              </select>
-            </label>
-          </div>
-        </details>
+        <small>
+          Suggestions use {translationProviderLabel(provider)} · {model} —
+          change in AI settings.
+        </small>
       ) : (
-        <small>Configure a translation provider to request suggestions.</small>
+        <small>
+          Choose a translation provider in AI settings to request suggestions.
+        </small>
       )}
       <p role="status">{status}</p>
     </div>

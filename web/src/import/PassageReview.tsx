@@ -381,7 +381,7 @@ export function PassageReview({
         <small>
           {provider
             ? provider.model
-            : "Configure a suggestion provider in Review with AI."}
+            : "Choose a suggestion provider in AI settings."}
         </small>
         {proposal && (
           <div>

@@ -1,5 +1,12 @@
 import { importSourceStarts } from "../timing/import-refinement";
 import { PrepareWhisper } from "./PrepareWhisper";
+import { ImportPlayer } from "./ImportPlayer";
+import {
+  cancelTranscriptionJob,
+  fileIdentity,
+  getTranscriptionJob,
+} from "./transcription-job";
+import type { AiSettings } from "../app/ai-settings";
 import { defaultTimingSettings, timingSettingsSchema } from "../domain";
 import { suggestPieces } from "../lyric-length";
 import { editionPieces, type EditionTiming } from "./edition-cues";
@@ -9,6 +16,10 @@ import type { LyricField } from "./lyric-field.ts";
 import { probeTracks } from "../timing/waveform-stream.ts";
 import type { VerifiedSplitAudio } from "../timing/AutomaticTiming";
 import { ImportAudioSplits } from "./ImportAudioSplits";
+import {
+  DictionaryRecovery,
+  isDictionaryMissingError,
+} from "./DictionaryRecovery";
 import { needsImportSplit } from "../timing/automatic-timing";
 import {
   useCallback,
@@ -86,6 +97,7 @@ export function DocumentImport({
   editor,
   active,
   locked,
+  aiSettings,
   runImport,
   reportAI,
   reportAudio,
@@ -95,6 +107,7 @@ export function DocumentImport({
   editor: RefObject<LyricField | null>;
   active: boolean;
   locked: boolean;
+  aiSettings: AiSettings;
   runImport: (load: () => Promise<Project>, audio: File | null) => void;
   reportAI: (s: string) => void;
   reportAudio: (s: string) => void;
@@ -110,8 +123,13 @@ export function DocumentImport({
   const [title, setTitle] = useState(""),
     [artist, setArtist] = useState(""),
     [file, setFile] = useState<File | null>(null);
-  const [preparedModel, setPreparedModel] = useState<string>();
   const [recording, setRecording] = useState<Recording>();
+  // The last removed song media, so removing it is undoable: the file (and
+  // its recording, when it came from YouTube) can be re-attached as-is.
+  const [removedMedia, setRemovedMedia] = useState<{
+    file: File;
+    recording?: Recording;
+  } | null>(null);
   const [mediaDuration, setMediaDuration] = useState<number>();
   useEffect(() => {
     setMediaDuration(undefined);
@@ -374,11 +392,13 @@ export function DocumentImport({
     }
   }, [source]);
   function audioChanged(audio: File | null) {
+    if (file && (!audio || fileIdentity(audio) !== fileIdentity(file)))
+      cancelTranscriptionJob(recording?.fingerprint ?? fileIdentity(file));
+    if (audio) setRemovedMedia(null);
     request.current++;
     lastAlignment.current = undefined;
     past.current = [];
     future.current = [];
-    setPreparedModel(undefined);
     setRecording(undefined);
     setFile(audio);
     setView(false);
@@ -391,6 +411,29 @@ export function DocumentImport({
       evidence: new Map(),
       lastInsertion: undefined,
     });
+  }
+  // Discard the whole pre-project draft: lyrics, media and any transcription
+  // in progress. Used when fetching a different song after the warning.
+  function discardDraft() {
+    if (file)
+      cancelTranscriptionJob(recording?.fingerprint ?? fileIdentity(file));
+    request.current++;
+    lastAlignment.current = undefined;
+    past.current = [];
+    future.current = [];
+    setRecording(undefined);
+    setFile(null);
+    setRemovedMedia(null);
+    setView(false);
+    setInsertion(undefined);
+    setBusy(false);
+    relayAudio("");
+    setTitle("");
+    setArtist("");
+    setPatches([]);
+    setDraft({ choices: new Map(), lines: [], evidence: new Map() });
+    if (fileInput.current) fileInput.current.value = "";
+    requestAnimationFrame(() => editor.current?.focus());
   }
   function withEvidence(p: Project) {
     return {
@@ -523,6 +566,10 @@ export function DocumentImport({
           title={title}
           artist={artist}
           recording={recording}
+          hasDraft={
+            lines.some((line) => line.text.trim()) || !!file || !!recording
+          }
+          onDiscardDraft={discardDraft}
           onRecording={(r, f) => {
             audioChanged(f);
             setRecording(r);
@@ -564,14 +611,6 @@ export function DocumentImport({
             requestAnimationFrame(() => editor.current?.focus());
           }}
         />
-        {file && recording && mediaDuration && (
-          <PrepareWhisper
-            key={recording.fingerprint}
-            file={file}
-            duration={mediaDuration}
-            onModel={setPreparedModel}
-          />
-        )}
         <LyricsEditor
           lines={lines}
           change={change}
@@ -584,6 +623,13 @@ export function DocumentImport({
           history={history}
           onWordReview={inspectWord}
           wordChoices={draft.choices}
+          onSplitChoices={(entries) =>
+            setDraft((prev) => {
+              const choices = new Map(prev.choices);
+              for (const { text, words } of entries) choices.set(text, words);
+              return { ...prev, choices };
+            })
+          }
           inspected={
             dictionaryOpen &&
             wordTarget &&
@@ -708,6 +754,7 @@ export function DocumentImport({
                     <button
                       aria-label="Remove audio"
                       onClick={() => {
+                        setRemovedMedia({ file, recording });
                         audioChanged(null);
                         if (fileInput.current) fileInput.current.value = "";
                         requestAnimationFrame(() => fileInput.current?.focus());
@@ -716,6 +763,33 @@ export function DocumentImport({
                       ×
                     </button>
                   </div>
+                )}
+                {file && (
+                  <>
+                    <ImportPlayer file={file} durationMs={mediaDuration} />
+                    {mediaDuration !== undefined && (
+                      <PrepareWhisper
+                        file={file}
+                        duration={mediaDuration}
+                        jobKey={recording?.fingerprint ?? fileIdentity(file)}
+                        aiSettings={aiSettings}
+                      />
+                    )}
+                  </>
+                )}
+                {!file && removedMedia && (
+                  <button
+                    type="button"
+                    className="reload-audio"
+                    onClick={() => {
+                      setFile(removedMedia.file);
+                      setRecording(removedMedia.recording);
+                      setRemovedMedia(null);
+                      requestAnimationFrame(() => fileInput.current?.focus());
+                    }}
+                  >
+                    Reload {removedMedia.file.name}
+                  </button>
                 )}
                 {file && (
                   <div className="inline-audio-review">
@@ -727,8 +801,8 @@ export function DocumentImport({
                       {busy
                         ? "Preparing comparison…"
                         : findings || comparisonStatus
-                          ? "Review alignment"
-                          : "Compare with lyrics"}
+                          ? "Review results"
+                          : "Check audio against lyrics"}
                     </button>
                     <span role="status">
                       {comparisonStatus && comparisonStatus !== "!"
@@ -753,6 +827,12 @@ export function DocumentImport({
                     onProvider={setProvider}
                     lines={lines}
                     proposals={patches}
+                    settings={{
+                      provider: aiSettings.translationProvider,
+                      model: aiSettings.translationModel,
+                      structured: true,
+                      notes: "",
+                    }}
                     setProposals={(next) => {
                       setPatches(next);
                       setProposalBatch((batch) => batch + 1);
@@ -782,13 +862,22 @@ export function DocumentImport({
                               ...(await probeTracks(file).catch(() => ({}))),
                             }
                           : undefined;
+                      const prepared = getTranscriptionJob();
+                      const preparedForThisFile =
+                        !!file &&
+                        prepared.state === "ready" &&
+                        prepared.key ===
+                          (recording?.fingerprint ?? fileIdentity(file));
                       return {
                         ...p,
-                        ...(preparedModel
+                        ...(preparedForThisFile
                           ? {
                               timingSettings: timingSettingsSchema.parse({
                                 ...defaultTimingSettings,
-                                model: preparedModel,
+                                provider: prepared.provider,
+                                ...(prepared.provider === "groq"
+                                  ? { groqModel: prepared.model }
+                                  : { model: prepared.model }),
                               }),
                             }
                           : {}),
@@ -842,6 +931,7 @@ export function DocumentImport({
           <ImportComparison
             active={active && view}
             project={comparison}
+            aiSettings={aiSettings}
             file={file}
             update={receive}
             onSplitAudioReady={setSplitAudio}
@@ -1052,6 +1142,15 @@ export function DocumentImport({
         </section>
       )}
       {error && <p role="alert">{error}</p>}
+      {isDictionaryMissingError(error) && (
+        <DictionaryRecovery
+          doneHint="Retrying the comparison…"
+          onDownloaded={() => {
+            setError("");
+            compare();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,98 +1,74 @@
-import { useEffect, useRef, useState } from "react";
-import { timingWav } from "../timing/timing-audio";
+import { startTranscription, useTranscriptionJob } from "./transcription-job";
+import type { AiSettings } from "../app/ai-settings";
+
+// Transcription preparation, explained in plain language. Starting it
+// transcribes the attached audio now, with word timestamps, and saves the
+// result for this audio — Timing then reuses those timestamps instead of
+// transcribing again. The job runs in the background: starting it never
+// blocks importing or moving to Translations, and leaving this screen never
+// stops it. Its progress also shows in the header.
 export function PrepareWhisper({
   file,
   duration,
-  onModel,
+  jobKey,
+  aiSettings,
 }: {
   file: File;
   duration: number;
-  onModel: (model: string) => void;
+  jobKey: string;
+  aiSettings: AiSettings;
 }) {
-  const [models, setModels] = useState<string[]>([]),
-    [model, setModel] = useState("medium"),
-    [status, setStatus] = useState(""),
-    [busy, setBusy] = useState(false);
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => {
-    let live = true;
-    void fetch("/api/timing-models")
-      .then((r) => r.json())
-      .then((d) => {
-        if (live && Array.isArray(d.models)) {
-          setModels(d.models);
-          setModel(
-            d.models.includes("medium") ? "medium" : (d.models[0] ?? "medium"),
-          );
-        }
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-      controller.current?.abort();
-    };
-  }, []);
-  async function prepare() {
-    const job = new AbortController();
-    controller.current = job;
-    setBusy(true);
-    setStatus("Preparing local Whisper transcript…");
-
-    try {
-      const send = async (media: Blob) => {
-        const response = await fetch("/api/automatic-timing", {
-          method: "POST",
-          signal: job.signal,
-          body: new Blob([
-            JSON.stringify({
-              prepareOnly: true,
-              durationMs: duration,
-              model,
-              provider: "local",
-              language: "zh",
-            }) + "\n",
-            media,
-          ]),
-        });
-        const packets = (await response.text())
-          .trim()
-          .split("\n")
-          .map((s) => JSON.parse(s));
-        return packets.at(-1);
-      };
-      let last = await send(file);
-      if (last?.code === "media-decode")
-        last = await send(await timingWav(file, job.signal));
-      if (!last?.prepared) throw Error(last?.error ?? "Preparation failed.");
-      onModel(model);
-      setStatus("Word timestamps ready for Timing.");
-    } catch (e) {
-      if (!job.signal.aborted)
-        setStatus(e instanceof Error ? e.message : "Preparation failed.");
-    } finally {
-      if (!job.signal.aborted) setBusy(false);
-    }
-  }
+  const job = useTranscriptionJob();
+  const provider = aiSettings.transcriptionProvider;
+  const model =
+    provider === "groq"
+      ? aiSettings.groqWhisperModel
+      : aiSettings.transcriptionModel;
+  const mine = job.key === jobKey;
+  const preparing = mine && job.state === "preparing";
+  const ready =
+    mine &&
+    job.state === "ready" &&
+    job.provider === provider &&
+    job.model === model;
+  const status = !mine
+    ? ""
+    : job.state === "preparing"
+      ? "Transcribing audio… This can take a few minutes; you can keep working."
+      : job.state === "error"
+        ? job.status
+        : job.provider === provider && job.model === model
+          ? "Word timestamps ready for Timing."
+          : `Prepared with ${job.provider === "groq" ? "Groq" : "Local Whisper"} · ${job.model}.`;
   return (
-    <div>
-      <label>
-        Local Whisper model{" "}
-        <select
-          disabled={busy || !models.length}
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-        >
-          {models.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
-      </label>
-      <button disabled={busy || !models.length} onClick={() => void prepare()}>
-        Prepare Whisper timing
+    <div className="prepare-whisper">
+      <p>
+        <strong>Transcribe now, so Timing doesn’t have to later.</strong> Word
+        timestamps are prepared in the background and saved for this audio.
+      </p>
+      <button
+        disabled={preparing || ready}
+        onClick={() =>
+          startTranscription({
+            file,
+            key: jobKey,
+            durationMs: duration,
+            provider,
+            model,
+          })
+        }
+      >
+        {preparing
+          ? "Transcribing…"
+          : ready
+            ? "Transcription ready"
+            : "Prepare transcription"}
       </button>
-      <span role="status">
-        {status || (!models.length ? "No cached local model available." : "")}
-      </span>
+      <span role="status">{status}</span>
+      <small>
+        {provider === "groq" ? "Groq · " + model : "Local Whisper · " + model} —
+        change in AI settings.
+      </small>
     </div>
   );
 }

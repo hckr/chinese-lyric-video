@@ -389,7 +389,7 @@ const server = http.createServer((req, res) => {
               })
             : real(config);
       });
-      await click("Export data");
+      await click("Export");
       const render = "Render video (WebM)";
       const defaultDeadline = Date.now() + 10000;
       let hardwareDefault = false;
@@ -434,7 +434,7 @@ const server = http.createServer((req, res) => {
       );
       await click("Timing");
       await attachTimingMedia(page, "public/做你的猫 [rEV1VWwwAyA].mp4");
-      await click("Export data");
+      await click("Export");
       await page.evaluate(() => {
         const selects = document.querySelectorAll<HTMLSelectElement>(
           ".export-jobs fieldset select",
@@ -690,7 +690,7 @@ const server = http.createServer((req, res) => {
       await page.goto({ url, timeout: 30000 });
       await click("Timing");
       await attachTimingMedia(page, "public/做你的猫 [rEV1VWwwAyA].mp4");
-      await click("Video settings");
+      await click("Video");
       assert(
         await page.evaluate(() => {
           const visualizer = [...document.querySelectorAll("label")]
@@ -937,7 +937,7 @@ const server = http.createServer((req, res) => {
         assert.equal((await read()).translationWork?.drafts.length, count);
       };
       await waitForDrafts(4);
-      await click("Lyric editor");
+      await click("Translations");
       assert.equal(translationCalls.length, 1);
       assert.equal(translationCalls[0].body.thinkingEffort, "medium");
       assert.equal(translationCalls[0].body.model, "qwen/qwen3.8-27b");
@@ -1079,7 +1079,7 @@ const server = http.createServer((req, res) => {
         /ready for review.*English, Polish/,
       );
       await click("Timing");
-      await click("Lyric editor");
+      await click("Translations");
       assert.ok(
         await page.evaluate(
           () => !!document.querySelector(".translation-exchange"),
@@ -1098,7 +1098,7 @@ const server = http.createServer((req, res) => {
         ),
         false,
       );
-      await click("Review drafts for 2 lyrics");
+      await click("Go to first draft");
       assert.ok(
         await page.evaluate(
           () =>
@@ -1195,7 +1195,7 @@ const server = http.createServer((req, res) => {
         ),
         /replacement drafts? needs? individual review on 1 lyric/,
       );
-      await click("Review drafts for 1 lyric");
+      await click("Go to first draft");
       await page.evaluate(() =>
         document
           .querySelector<HTMLElement>(".translation-options > summary")!
@@ -1518,7 +1518,7 @@ const server = http.createServer((req, res) => {
       assert.equal(project.audio?.name, "abcdefghijk.mp4");
       assert.equal(project.occurrences[0].startMs, 100);
       await click("Review unresolved timing");
-      await click("Refine imported timing");
+      await click("Generate timings");
       const refineDeadline = Date.now() + 5000;
       while (
         !(await read()).occurrences[0].refinement &&
@@ -1531,7 +1531,7 @@ const server = http.createServer((req, res) => {
       assert.equal(refined.occurrences[0].timingReview, "needs-review");
       assert.equal(refined.occurrences[1].refinement, undefined);
       const accepted = refined;
-      await click("Refine imported timing");
+      await click("Generate timings");
       const unchangedDeadline = Date.now() + 5000;
       while (
         Date.now() < unchangedDeadline &&
@@ -1546,7 +1546,7 @@ const server = http.createServer((req, res) => {
         ),
       );
       assert.deepEqual(await read(), accepted);
-      await click("Export data");
+      await click("Export");
       assert.ok(
         await page.evaluate(
           () =>
@@ -1808,7 +1808,7 @@ const server = http.createServer((req, res) => {
     await upload("resume.json", JSON.stringify(p));
     await page.goto({ url, timeout: 30000 });
     await settle();
-    await click("Lyric editor");
+    await click("Translations");
     assert.equal(
       (await read()).phrases[0].translation.en,
       "Browser-edited English",
@@ -1919,7 +1919,7 @@ const server = http.createServer((req, res) => {
       JSON.parse(downloads[0].text).phrases[0].translation.en,
       "Browser-edited English",
     );
-    await click("Export data");
+    await click("Export");
     await page.evaluate(() => {
       document.querySelector<HTMLDetailsElement>(".legacy-export")!.open = true;
       document
@@ -2105,7 +2105,7 @@ const server = http.createServer((req, res) => {
     await upload("reopened.json", downloads[beforeJson].text);
     assert.deepEqual(await read(), approved);
     const beforeTs = await page.evaluate(() => window.__downloads.length);
-    await click("Export data");
+    await click("Export");
     await page.evaluate(() => {
       document.querySelector<HTMLDetailsElement>(".legacy-export")!.open = true;
     });
@@ -2162,7 +2162,7 @@ const server = http.createServer((req, res) => {
     assert.ok(
       raw.occurrences.every((o) => o.startMs === null && o.endMs === null),
     );
-    await click("Export data");
+    await click("Export");
     assert.ok(
       await page.evaluate(() =>
         document

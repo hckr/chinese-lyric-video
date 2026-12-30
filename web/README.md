@@ -8,7 +8,7 @@ npm run workbench
 
 Open **http://127.0.0.1:5173** yourself. The command never opens a browser. The separate Remotion command remains `npm run dev`. Use Node 22.20.0 or newer; .n-node-version pins the installed version used for verification. With n, use `n exec auto npm run workbench` without changing your global Node selection. No runtime or browser was installed.
 
-1. Paste lyrics or load a .txt file in **Import lyrics**. Enter title and artist separately. Each nonblank lyric line creates one occurrence, including credits and punctuation. Type `[Chorus]` to start a section and `[/]` to return to ungrouped lyrics. Use the preview to jump to a line. Correct length or heading errors in the editor. **Review with AI** proposes individual heading and line-break patches. **Compare with audio** opens optional transcription and insertion review after you attach audio. **Import document** creates the project without requiring either analysis. To replace an open project, download a backup if needed, then confirm **Discard project and start import**. This immediately clears its audio, history and recovery copy. The new draft survives workspace navigation. See the [editor guide](../agent-docs/react-workbench/features/lyrics-import-enhancements/EDITOR_UX.md).
+1. Paste lyrics or load a .txt file in **Import lyrics**. Enter title and artist separately. Each nonblank lyric line creates one occurrence, including credits and punctuation. Type `[Chorus]` to start a section, or use the **Group into sections** buttons above the editor; a blank line ends a section (`[/]` also works). Use the preview to jump to a line. Correct length or heading errors in the editor. **Review with AI** proposes individual heading and line-break patches. **Compare with audio** opens optional transcription and insertion review after you attach audio. **Import document** creates the project without requiring either analysis. To replace an open project, download a backup if needed, then confirm **Discard project and start import**. This immediately clears its audio, history and recovery copy. The new draft survives workspace navigation. See the [editor guide](../agent-docs/react-workbench/features/lyrics-import-enhancements/EDITOR_UX.md).
 2. **Translations** lists every unique phrase. Occurrence counts and timestamps are in the inspector; repeated occurrences share edits. Edit English, Polish and word rows directly. Changes save in this browser; download JSON for a portable backup. JSON restores stable IDs, review status and approved segmentation. The old Python project JSON is a different format and is deliberately rejected rather than misread.
 3. Select a word row, then **Split word** or **Merge with next** above the word table. Choose a Hanzi boundary for splitting and review the editable readings/glosses before confirming. **Undo/Redo** restores the previous edit. See [the segmentation contract](../agent-docs/react-workbench/WORD_SEGMENTATION.md) for identities, preservation and Pinyin rules.
 4. Use **Fix spacing** to explicitly join a word’s supplied readings. Meaningful idioms can keep spaced Pinyin. Review warnings identify missing/invalid readings, glosses and Chinese character coverage.
@@ -52,7 +52,7 @@ Beat detection is deferred after the fixed-tempo experiment proved unreliable on
 
 ## Automatic translation
 
-Select a configured provider and model beside the translation action. To switch after a limited run, select the other model and retry unfinished work. Custom Gemini model IDs remain available in Model settings.
+Choose the translation provider and model once in the header **AI settings** menu; every AI feature uses that one choice. To switch after a limited run, change it there and retry unfinished work. The header shows the current choice as a compact chip (provider · model); click the chip to open the menu. The provider is shown as Google; the stored value and backend contract stay Gemini.
 
 Translation waits and retries temporary provider errors automatically. For Gemini HTTP 429 it waits at least one minute and honors longer Gemini retry delays. Groq starts with batches of up to four lyrics. Repeated rate limits can shrink a multi-lyric batch after the provider retry delay. Gemini also shrinks batches after repeated input-token limits. Progress shows the operation being retried and the number of validated drafts. Run details explain when an incomplete or invalid response triggered another request. Vocabulary prompts prioritize segmented words within an 800-character dictionary excerpt per lyric. Run details follows new messages while scrolled to the bottom. Expand **Debug prompts and responses** there to inspect batch prompts and model text. The debug history lives in browser memory for the open project and clears on reload or when opening a project. Use **Cancel translation** to stop waiting. Confirmed daily quota exhaustion and zero allowance end the run with the provider reason.
 
@@ -60,7 +60,7 @@ Choose **Translate whole song** after importing lyrics. It drafts missing word
 readings, contextual glosses, and English and Polish sentences. Repeated
 appearances share a draft, and the whole song supplies lyric context. Existing
 readings, glosses, and word boundaries are protected during fill-missing runs.
-For a narrower scope or the model settings, open **Translation options**.
+For a narrower scope or the output settings, open **Translation options**.
 For projects that already contain dictionary definitions in gloss fields,
 choose **Draft replacement glosses** to propose contextual wording for the
 current word breakdown.
@@ -68,7 +68,7 @@ current word breakdown.
 Translation actions send lyrics and optional song notes to the selected provider through the
 loopback server. Set `GROQ_API_KEY` or `GEMINI_API_KEY` in the Python process environment,
 `python-src/.env`, or the repository `.env`. Import, editing, review, and export
-work locally. For Groq, select **Thinking effort** beside the model. Groq defaults to Off for Qwen and Medium for GPT-OSS. Higher effort can consume more tokens. The choice applies to generation and revision. You can edit, dismiss, and apply a lyric’s drafts once its requests finish. Model revisions become available when the run ends. Translation continues when you switch Workbench tabs. **Cancel translation** stops the worker and retains received
+work locally. For Groq, select **Thinking effort** in the translation toolbar. Groq defaults to Off for Qwen and Medium for GPT-OSS. Higher effort can consume more tokens. The choice applies to generation and revision. You can edit, dismiss, and apply a lyric’s drafts once its requests finish. Model revisions become available when the run ends. Translation continues when you switch Workbench tabs. **Cancel translation** stops the worker and retains received
 drafts. A partial run shows counts for vocabulary, English, and Polish.
 On resume, the worker drafts missing sentences for lyrics with usable vocabulary first. Each new vocabulary batch is followed by its requested sentence translations before the next batch starts.
 Open **Run details** for grouped provider failures and sentences waiting for
@@ -178,7 +178,7 @@ Timeline rows stay fixed during a drag and compact after a drop. Selection revea
 
 ## Automatic timing and review
 
-Choose local audio and a cached Whisper model, then **Generate timings**. **Transcription language** defaults to Mandarin. **Auto-detect** lets Whisper infer one language for the recording. After generation, **Retry untimed lyrics in English** uses an explicit English transcription to fill eligible English and mixed-language lyrics with both boundaries unset. The retry respects neighboring timings, preserves detection candidates and existing intervals, and adds supported proposals as **Needs review** in one undo step. With Local Whisper selected, import a matching word-timestamp JSON under **Advanced** when needed. After generation, **Detected from audio** stays visible in Timing whenever passages are available. **Regenerate timing…** beside **Timing settings** toggles the generation controls. Generation starts from inside that panel. Regular suggestions populate the existing timeline atomically as Needs review. Preserve-reviewed is the default; replace-all requires confirmation. Missing results never erase current bounds. Weak estimates for untimed lyrics appear as dashed timeline blocks at least one second wide. Lyrics with zero matches stay untimed and have no suggestion. These provisional blocks help position lyrics in the sidebar without setting actual timing. Use the occurrence inspector to audition or apply the estimate with **Use estimate anyway**. Imported transcript provenance is unverified.
+Choose local audio, then **Generate timings** — the transcription provider and model come from the header **AI settings** menu. **Transcription language** defaults to Mandarin. **Auto-detect** lets Whisper infer one language for the recording. After generation, **Retry untimed lyrics in English** uses an explicit English transcription to fill eligible English and mixed-language lyrics with both boundaries unset. The retry respects neighboring timings, preserves detection candidates and existing intervals, and adds supported proposals as **Needs review** in one undo step. With Local Whisper chosen in AI settings, import a matching word-timestamp JSON under **Advanced** when needed. After generation, **Detected from audio** stays visible in Timing whenever passages are available. **Regenerate timing…** beside **Timing settings** toggles the generation controls. Generation starts from inside that panel. Regular suggestions populate the existing timeline atomically as Needs review. Preserve-reviewed is the default; replace-all requires confirmation. Missing results never erase current bounds. Weak estimates for untimed lyrics appear as dashed timeline blocks at least one second wide. Lyrics with zero matches stay untimed and have no suggestion. These provisional blocks help position lyrics in the sidebar without setting actual timing. Use the occurrence inspector to audition or apply the estimate with **Use estimate anyway**. Imported transcript provenance is unverified.
 
 Timing previews show Latin text from mixed lyrics alongside Pinyin, in source order. English-only lyrics use the English sentence row.
 
@@ -186,7 +186,7 @@ Use **Play lyric** to audition the padded interval, adjust boundaries and **Mark
 
 Open **Detected from audio** to listen to and add passages individually. **Add to lyrics** leaves you in the list. **View lyric** reveals the newly added occurrence. **Dismiss** or **Clear detected passages** removes pending candidates from the saved project and supports Undo. Outstanding candidates, weak estimates, review/reset snapshots, run identity and settings survive JSON/browser recovery; relink audio and **Check linked audio** before reusing pending data, or explicitly allow reuse with a different/unchecked recording. The normalized SHA-256 audio identity does not authenticate an independently imported transcript. Project JSON stores neither audio nor full transcripts. Legacy TS remains unchanged and does not carry the new review metadata.
 
-Local Whisper is the default. With GROQ_API_KEY configured, select Groq in Automatic timing and choose Large V3 Turbo or Large V3. Generate timings sends normalized mono WAV audio to Groq and uses returned word timestamps for local lyric alignment. Recordings up to the existing eight-minute limit fit in one request. Identity checks and imported transcripts run locally. Temporary audio inputs are removed after generation. Use existing cached weights; no downloads run automatically. If the worker cannot decode linked media, the browser can prepare a temporary mono 16 kHz PCM WAV for that file when its codec is supported. Playback retains the original linked file. A mono 16 kHz PCM WAV also works directly. Playback/waveform availability remains independent.
+Local Whisper is the default. With GROQ_API_KEY configured, choose Groq in the header **AI settings** and pick Large V3 Turbo or Large V3. Generate timings sends normalized mono WAV audio to Groq and uses returned word timestamps for local lyric alignment. Recordings up to the existing eight-minute limit fit in one request. Identity checks and imported transcripts run locally. Temporary audio inputs are removed after generation. Use existing cached weights; no downloads run automatically. If the worker cannot decode linked media, the browser can prepare a temporary mono 16 kHz PCM WAV for that file when its codec is supported. Playback retains the original linked file. A mono 16 kHz PCM WAV also works directly. Playback/waveform availability remains independent.
 
 Run `node web/tests/browser.ts --timing-review` for deterministic review/generation and native WAV replay coverage. Add `--capture-timing-ux` to save review screenshots under `out/workbench/timing-ux/`. [Automatic Timing & Review](../agent-docs/react-workbench/features/automatic-timing-review/SPEC.md#16-implementation-and-verification-record) records all checks and limitations. The [evaluation record](../agent-docs/react-workbench/ASSISTED_TIMING.md) retains listening evidence; automated recognition counts do not certify acoustic accuracy.
 
@@ -199,7 +199,7 @@ GROQ_API_KEY=
 GEMINI_API_KEY=
 ```
 
-New projects prefer Groq Qwen when configured. Choose Groq or Gemini and the model in the editor. Previously saved Gemini settings continue to select Gemini. Groq models are allowlisted against the published free-plan limits in `python-src/workbench/translation_providers.py`. Review that list when Groq updates its catalog. GPT-OSS uses structured schema output when enabled. Cached input tokens appear in run details when the API reports them. Percent complete counts validated vocabulary, English and Polish drafts requested in this run. Canceling preserves received drafts.
+New projects prefer Groq Qwen when configured. Choose Groq or Gemini and the model in the header **AI settings** menu. Previously saved Gemini settings continue to select Gemini. Groq models are allowlisted against the published free-plan limits in `python-src/workbench/translation_providers.py`. Review that list when Groq updates its catalog. GPT-OSS uses structured schema output when enabled. Cached input tokens appear in run details when the API reports them. Percent complete counts validated vocabulary, English and Polish drafts requested in this run. Canceling preserves received drafts.
 
 Groq access failures show the HTTP status and recognized API or gateway reason in the translation status. For authentication failures, the worker uses the exported process credential first, then the Python configuration file, then the repository configuration file. Restart the workbench from the intended environment after changing an exported key.
 
@@ -214,10 +214,15 @@ directory. The workbench passes its Node executable to yt-dlp.
 Completed recordings and source manifests live under `.cache/youtube/<video-id>/`.
 It fetches up to 4K SDR video (preferring H.264 at matching resolutions) combined with the best available audio (`ba`) into `recording.mp4`.
 Set `WORKBENCH_YOUTUBE_CACHE_DIR` to override the cache root. With the
-workbench stopped, remove a video's cache directory or run `npm run workbench:clean:youtube` to reclaim disk space.
+workbench stopped, remove a video's cache directory or run `npm run workbench:clean:youtube` to reclaim disk space. In an
+environment whose traffic goes through an intercepting proxy, set
+`ADDITIONAL_CA_BUNDLE` to that proxy's CA bundle path so yt-dlp trusts it
+for the recording download; the variable belongs to the environment, not
+the repo — when it is unset, yt-dlp verifies with its defaults.
 
 Use **Import lyrics → Import from YouTube** with a public video you have permission
-to download and use. **Fetch song** prepares the recording and searches LRCLIB.
+to download and use. **Fetch song** prepares the recording and searches LRCLIB
+through the workbench server.
 Choose **Set as A** to keep a reference on the left and **Compare in B** to
 change the challenger on the right. Both follow the same player. **Hide** moves an edition to the bottom and excludes it from conflict choices.
 **Show** restores it. **Include hidden editions** brings hidden sources into
@@ -230,7 +235,13 @@ suggestion under **Edit passage**. Matching source starts and alternatives are
 saved with the project as later timing evidence.
 
 **Use reconciled lyrics** returns the result to the editor as one undoable
-change. Use **Convert to Simplified** beside the editor when the imported text
+change. The **Group into sections** buttons above the editor insert a
+`[Verse]`, `[Pre-chorus]`, `[Chorus]`, `[Bridge]`, `[Intro]`, or `[Outro]`
+heading at the cursor; a blank line ends a section. Attached song media has
+its own player beside the file (play/pause, seek, ±10 seconds) so you can
+replay a part while grouping. Fetching a new song while a draft is in the
+editor warns first and offers **Discard and fetch** or **Cancel**. Removing
+the audio file offers **Reload** to restore the cached file. Use **Convert to Simplified** beside the editor when the imported text
 should be converted from Traditional Chinese. It preserves headings, blank
 lines, lyric identities, and imported timing links, and Undo restores the
 original text. **Import document** saves the result. Unambiguous source starts
@@ -259,16 +270,52 @@ the normal Timing editor. Weak, ambiguous, conflicting, or already reviewed
 boundaries remain unchanged. Adjust, audition, mark reviewed, or reset a
 timing using the standard Timing controls.
 
-**Prepare Whisper timing** in Import optionally prepares word timestamps
-with an installed local model. Timing can also transcribe on demand. Full
+**Prepare transcription** in Import optionally transcribes the attached audio in the background — it keeps running if you leave Import, and its progress shows in the header — so Timing can reuse the word timestamps instead of transcribing again. A failed run shows a short plain-language error in the header with a **Retry** action that re-runs the preparation for the same audio. It uses the transcription provider and model from the header **AI settings**. Timing can also transcribe on demand. Full
 generated transcripts for imported recordings are cached privately under
 `.cache/whisper-transcripts/` by normalized audio hash, provider, model,
 and language. Changing lyric wording or splits reuses matching word timestamps.
 Delete that directory to clear the transcript cache. Source and timing
 credits travel with project JSON. Media and transcript caches stay on disk.
-Selecting Groq in Timing sends audio to the configured cloud provider.
+Selecting Groq in AI settings sends audio to the configured cloud provider.
 
 The reviewed implementation is covered by `node web/tests/run.ts`,
 `node web/tests/browser.ts --youtube-import`, and
 `node web/tests/browser.ts --import-workflow`. Live provider results, listening
 quality, and AI split quality remain owner-review checks.
+
+## Agent skills (optional)
+
+Local dev tooling for working on the workbench. Neither is installed in the
+repo and neither is required to run it. Both install into the agent's skill
+directories, which this repo gitignores (see `.gitignore`), so they stay
+local to each machine.
+
+### Remotion skills
+
+```bash
+npx remotion skills add
+```
+
+Installs skills from `remotion-dev/skills` into the project's agent skill
+directories (`.agents/skills/remotion-*`, `.claude/skills/remotion-*`).
+Update them with `npx remotion skills update`.
+Docs: https://www.remotion.dev/docs/cli/skills
+
+### Impeccable (design review and UI work)
+
+```bash
+npx impeccable install
+```
+
+The installer detects your coding tools and asks whether to install for this
+project or globally; accept the design hook where it is offered, then reload
+your tool and run `/impeccable init` in your agent. Update with
+`npx impeccable update`. Docs: https://impeccable.style/docs
+
+Impeccable's outputs (critiques, surface briefs, review captures) live in the
+untracked `.impeccable/` directory next to the target, which Impeccable
+ignores itself — critiques are local-only and can be re-run rather than kept,
+so they are not committed to `agent-docs/`. In Muse, invoke it by writing
+`/impeccable <command> <target>` in chat; Muse has no design hooks, so run
+the detector manually after UI edits. Telemetry can be turned off in
+`~/.impeccable/config.json` (`"telemetry": false`).

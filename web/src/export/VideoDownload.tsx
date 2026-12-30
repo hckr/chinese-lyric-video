@@ -73,7 +73,7 @@ export function VideoDownload({
   const [chosenCodec, setCodec] = useState<Codec>();
   const [scale, setScale] = useState(2);
   const [rate, setRate] = useState("auto");
-  const [quality, setQuality] = useState("medium");
+  const [quality, setQuality] = useState("high");
   const [bitrate, setBitrate] = useState(18);
   const [copyAudio, setCopyAudio] = useState(true);
   const [audioProbe, setAudioProbe] = useState<{
@@ -472,9 +472,31 @@ export function VideoDownload({
     }
   }
 
+  // The Render button is never silently disabled: the same conditions
+  // that disable it produce the reason shown next to it.
+  const renderDisabledReason = !source
+    ? issue || "Choose a video design."
+    : fpsPending
+      ? "Reading source FPS…"
+      : fpsUnknown
+        ? "Source FPS unavailable. Choose a frame rate."
+        : audioIssue === undefined
+          ? "Checking source audio…"
+          : !entries
+            ? "Check encoder support for these settings first."
+            : progress !== undefined
+              ? "Render in progress…"
+              : quality === "custom" && (bitrate < 1 || bitrate > 200)
+                ? "Bitrate must be between 1 and 200 Mbps."
+                : "";
+
   return (
     <section className="export-jobs">
       <h2>Render and download video</h2>
+      <p>
+        Use this to render the finished video here in the browser and download
+        it — no Studio needed.
+      </p>
       <div className="export-controls">
         <label>
           Design
@@ -646,7 +668,12 @@ export function VideoDownload({
         </button>
         {support?.key === supportKey && <p role="status">{support.message}</p>}
       </fieldset>
-      {issue && <p className="warning">{issue}</p>}
+      {/* The reason next to Render already states the blocking issue; don't
+          print the same text twice in this card. A different issue still
+          shows here as its own warning. */}
+      {issue && issue !== renderDisabledReason && (
+        <p className="warning">{issue}</p>
+      )}
       <div className="export-actions">
         <button
           className="primary"
@@ -663,6 +690,9 @@ export function VideoDownload({
         >
           Render video ({container === "webm" ? "WebM" : "MP4"})
         </button>
+        {renderDisabledReason && (
+          <p className="export-disabled-reason">{renderDisabledReason}</p>
+        )}
         {progress !== undefined && (
           <div className="export-progress">
             <progress

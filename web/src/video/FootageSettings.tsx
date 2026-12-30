@@ -42,7 +42,7 @@ export function FootageSettings({
 
   return (
     <section>
-      <div className="video-tabs" role="group" aria-label="Video settings tabs">
+      <div className="video-tabs" role="group" aria-label="Video tabs">
         {(["Video", "Thumbnail"] as const).map((t) => (
           <button
             key={t}

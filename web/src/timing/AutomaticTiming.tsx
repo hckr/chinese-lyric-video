@@ -1,6 +1,13 @@
 import { refineImported } from "./import-refinement";
 import { recordingFingerprint } from "../import/song-source";
-import { timingWav } from "./timing-audio.ts";
+import {
+  cancelTimingRun,
+  clearTimingRun,
+  startTimingRun,
+  timingRunMatches,
+  useTimingRun,
+  type TimingRunJob,
+} from "./timing-run-job";
 import {
   useEffect,
   useLayoutEffect,
@@ -9,11 +16,7 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
-import {
-  audioIdentitySchema,
-  defaultTimingSettings,
-  type Project,
-} from "../domain.ts";
+import { defaultTimingSettings, type Project } from "../domain.ts";
 import {
   addDetectedCandidate,
   needsImportSplit,
@@ -27,6 +30,7 @@ import {
 import { draftDetectedWords } from "../import/raw-import";
 import { TimingConfirmDialog } from "./TimingConfirmDialog";
 import { formatTime, timingStatus } from "./timing.ts";
+import type { AiSettings } from "../app/ai-settings";
 
 export type VerifiedSplitAudio = {
   file: File;
@@ -36,6 +40,7 @@ export type VerifiedSplitAudio = {
 
 export function AutomaticTiming({
   project,
+  aiSettings,
   file,
   duration,
   selectedId,
@@ -59,6 +64,7 @@ export function AutomaticTiming({
   onComparisonStart?: () => void;
   report?: (s: string) => void;
   project: Project;
+  aiSettings: AiSettings;
   file: File | null;
   duration?: number;
   selectedId?: string;
@@ -72,7 +78,20 @@ export function AutomaticTiming({
   onIdentityReady: (ready: boolean) => void;
 }) {
   const settings = project.timingSettings ?? defaultTimingSettings;
-  const groq = settings.provider === "groq";
+  // Provider and model come from the one global AI setting. The project
+  // still records what a run used (see usedTimingSettings, applied with the
+  // run's results), so a saved project shows what produced its timings.
+  const groq = aiSettings.transcriptionProvider === "groq";
+  const model = groq
+    ? aiSettings.groqWhisperModel
+    : aiSettings.transcriptionModel;
+  const usedTimingSettings = {
+    ...settings,
+    provider: aiSettings.transcriptionProvider,
+    ...(groq
+      ? { groqModel: aiSettings.groqWhisperModel }
+      : { model: aiSettings.transcriptionModel }),
+  };
   const [models, setModels] = useState<string[]>([]);
   const [policy, setPolicy] = useState<GenerationPolicy>("preserve-reviewed");
   const [localTranscript, setTranscript] =
@@ -114,15 +133,14 @@ export function AutomaticTiming({
     encoding: "mono-f32le-16000";
   }>();
   const [reuse, setReuse] = useState(false);
-  const controller = useRef<AbortController | null>(null);
-  const inputs = JSON.stringify([
-    project.occurrences,
-    project.phrases.map((p) => [p.id, p.lyricKey]),
-    project.timingRun,
-    project.timingSettings,
-  ]);
-  const live = useRef({ project, file, selectedId, inputs, onChange });
-  live.current = { project, file, selectedId, inputs, onChange };
+  // The timing run is a module-level job (see timing-run-job.ts): the
+  // fetch survives this component unmounting, so creating the project
+  // mid-run never aborts it. This subscription mirrors its progress and
+  // applies its result to the matching project below.
+  const timingJob = useTimingRun();
+  const handledJob = useRef("");
+  const live = useRef({ project, file, selectedId, onChange });
+  live.current = { project, file, selectedId, onChange };
   const pendingCandidates = useRef(new Set<string>());
   const [preparingCandidate, setPreparingCandidate] = useState<string>();
   const preparing = useRef(false);
@@ -159,9 +177,6 @@ export function AutomaticTiming({
     revealTiming.current?.focus({ preventScroll: true });
   }, [project.timingRun, expanded, revealTiming]);
   const [groqAvailable, setGroqAvailable] = useState(false);
-  const model = groq
-    ? (settings.groqModel ?? "whisper-large-v3-turbo")
-    : settings.model;
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/translation/providers", { signal: controller.signal })
@@ -193,12 +208,7 @@ export function AutomaticTiming({
       .then((r) => r.json())
       .then((v) => setModels(Array.isArray(v.models) ? v.models : []))
       .catch(() => setModels([]));
-    return () => controller.current?.abort();
   }, []);
-  useEffect(() => {
-    controller.current?.abort();
-    setBusy(false);
-  }, [inputs, file, transcript, policy]);
   useEffect(() => {
     setIdentity(undefined);
     setReuse(false);
@@ -217,25 +227,17 @@ export function AutomaticTiming({
     const timer = window.setInterval(() => setNow(performance.now()), 1000);
     return () => clearInterval(timer);
   }, [busy, deadline]);
-  const convertedAudio = useRef<{ file: File; wav: Blob } | undefined>(
-    undefined,
-  );
   const run = async (
     identityOnly = false,
     englishRetry = false,
     refine = false,
   ) => {
     if (!file || !duration || busy) return;
-    const abort = new AbortController();
-    controller.current = abort;
-    setBusy(true);
     if (!identityOnly && !englishRetry) onComparisonStart?.();
     setFailed(false);
     setStatus(identityOnly ? "Checking normalized audio…" : "Uploading audio…");
     setPercent(undefined);
     setDeadline(undefined);
-    const source = inputs,
-      audio = file;
     try {
       const edition = project.editionTiming;
       const useEditionHints =
@@ -247,124 +249,53 @@ export function AutomaticTiming({
         throw Error(
           "Refinement requires the imported recording and its own Whisper transcript. Clear any external transcript.",
         );
-      const request = async (media: Blob) => {
-        const response = await fetch("/api/automatic-timing", {
-          method: "POST",
-          signal: abort.signal,
-          body: new Blob([
-            JSON.stringify({
-              project: useEditionHints
-                ? project
-                : { ...project, editionTiming: undefined },
-              durationMs: duration,
-              model,
-              provider: settings.provider ?? "local",
-              language: settings.language ?? "zh",
-              englishRetry,
-              expectedAudioSha256: englishRetry
-                ? project.timingRun?.audioIdentity?.sha256
-                : undefined,
-              transcript: identityOnly || englishRetry ? undefined : transcript,
-              identityOnly,
-              ids: project.occurrences.map((o) => o.id),
-              startMs: 0,
-              endMs: duration,
-            }) + "\n",
-            media,
-          ]),
-        });
-        if (!response.body) throw Error("Timing service unavailable.");
-        const reader = response.body.getReader(),
-          decoder = new TextDecoder();
-        let buffer = "",
-          result: unknown,
-          hash: typeof identity,
-          failure: Error | undefined;
-        const consume = (line: string) => {
-          if (!line.trim()) return;
-          const message = JSON.parse(line);
-          if (message.error)
-            failure ??= Object.assign(Error(message.error), {
-              code: message.code,
-            });
-          if (message.progress) setStatus(message.progress);
-          if (Number.isFinite(message.transcriptionPercent))
-            setPercent(message.transcriptionPercent);
-          if (Number.isFinite(message.etaSeconds)) {
-            const n = performance.now();
-            setNow(n);
-            setDeadline(n + message.etaSeconds * 1000);
-          }
-          if (message.audioIdentity)
-            hash = audioIdentitySchema.parse(message.audioIdentity);
-          if (message.result) result = message.result;
-        };
-        try {
-          while (true) {
-            const chunk = await reader.read();
-            abort.signal.throwIfAborted();
-            if (chunk.done) break;
-            buffer += decoder.decode(chunk.value, { stream: true });
-            let newline: number;
-            while ((newline = buffer.indexOf("\n")) >= 0) {
-              consume(buffer.slice(0, newline));
-              buffer = buffer.slice(newline + 1);
-            }
-          }
-          consume(buffer);
-          if (failure) throw failure;
-          return { result, hash };
-        } finally {
-          await reader.cancel().catch(() => {});
-        }
-      };
-      const cached =
-        convertedAudio.current?.file === audio
-          ? convertedAudio.current.wav
-          : undefined;
-      let packet: Awaited<ReturnType<typeof request>>;
-      try {
-        packet = await request(cached ?? audio);
-      } catch (error) {
-        if (
-          cached ||
-          !(error instanceof Error) ||
-          !("code" in error) ||
-          error.code !== "media-decode"
-        )
-          throw error;
-        abort.signal.throwIfAborted();
-        setStatus("Decoding audio in the browser…");
-        let wav: Blob;
-        try {
-          wav = await timingWav(audio, abort.signal);
-        } catch {
-          abort.signal.throwIfAborted();
-          throw Error(
-            "Neither the timing worker nor this browser could decode the linked audio.",
-          );
-        }
-        convertedAudio.current = { file: audio, wav };
-        packet = await request(wav);
-      }
-      const { result, hash } = packet;
-      if (
-        abort.signal.aborted ||
-        controller.current !== abort ||
-        live.current.inputs !== source ||
-        live.current.file !== audio
-      )
-        return;
-      setIdentity(hash);
-      if (identityOnly) {
-        if (!hash) throw Error("Audio identity could not be checked.");
-        setStatus("");
-      } else if (refine) {
-        const improved = refineImported(live.current.project, result, duration);
+      startTimingRun({
+        project,
+        requestProject: useEditionHints
+          ? project
+          : { ...project, editionTiming: undefined },
+        file,
+        durationMs: duration,
+        model,
+        provider: aiSettings.transcriptionProvider,
+        language: settings.language ?? "zh",
+        transcript,
+        identityOnly,
+        englishRetry,
+        refine,
+        policy,
+        timingSettings: usedTimingSettings,
+        expectedAudioSha256: project.timingRun?.audioIdentity?.sha256,
+      });
+    } catch (e) {
+      setFailed(true);
+      setStatus(e instanceof Error ? e.message : String(e));
+    }
+  };
+  // Apply a finished run to the project it was computed from. The run
+  // may have started in the comparison dialog and finished after the
+  // project was created: the match is by occurrences and audio file, so
+  // the result lands on the created project, where the user is.
+  function applyTimingRunResult(run: TimingRunJob) {
+    const input = run.input!;
+    if (run.audioIdentity) setIdentity(run.audioIdentity);
+    const effectiveDuration = duration ?? input.durationMs;
+    if (input.identityOnly) {
+      if (!run.audioIdentity) {
+        setFailed(true);
+        setStatus("Audio identity could not be checked.");
+      } else setStatus("");
+      clearTimingRun();
+      return;
+    }
+    const current = live.current.project;
+    try {
+      if (input.refine) {
+        const improved = refineImported(current, run.result, effectiveDuration);
         if (improved.count)
           live.current.onChange(
-            improved.project,
-            selectedId ?? project.occurrences[0].id,
+            { ...improved.project, timingSettings: input.timingSettings },
+            selectedId ?? current.occurrences[0]?.id ?? "",
             true,
           );
         setStatus(
@@ -373,19 +304,21 @@ export function AutomaticTiming({
                 " stronger imported boundaries applied. Review them in Timing."
             : "No stronger matches found.",
         );
-      } else if (englishRetry) {
-        if (!result) throw Error("English retry ended without results.");
-        const current = live.current.project;
+      } else if (input.englishRetry) {
+        if (!run.result) throw Error("English retry ended without results.");
         const previousIdentity = current.timingRun?.audioIdentity;
-        if (previousIdentity && previousIdentity.sha256 !== hash?.sha256)
+        if (
+          previousIdentity &&
+          previousIdentity.sha256 !== run.audioIdentity?.sha256
+        )
           throw Error("The linked audio differs from the original timing run.");
         const before = englishRetryIds(current);
         const next = applyEnglishRetry(
           current,
-          result,
-          duration,
-          settings.provider ?? "local",
-          model,
+          run.result,
+          effectiveDuration,
+          input.provider,
+          input.model,
         );
         const remaining = englishRetryIds(next);
         const first = before.find((id) => !remaining.includes(id));
@@ -398,21 +331,21 @@ export function AutomaticTiming({
           `English retry timed ${before.length - remaining.length} lyrics. ${remaining.length} remain untimed${estimates ? `, including ${estimates} with estimates` : ""}.`,
         );
       } else {
-        if (!result)
+        if (!run.result)
           throw Error("Timing ended without results; project retained.");
         const next = applyGeneration(
-          live.current.project,
-          result,
-          duration,
-          policy,
+          current,
+          run.result,
+          effectiveDuration,
+          input.policy,
           {
             id: crypto.randomUUID(),
-            model: transcript ? "imported transcript" : model,
-            provider: transcript ? undefined : (settings.provider ?? "local"),
-            transcriptProvenance: transcript
+            model: input.transcript ? "imported transcript" : input.model,
+            provider: input.transcript ? undefined : input.provider,
+            transcriptProvenance: input.transcript
               ? "external-unverified"
               : "generated",
-            audioIdentity: hash,
+            audioIdentity: run.audioIdentity,
           },
         );
         focusRerun.current = true;
@@ -425,21 +358,44 @@ export function AutomaticTiming({
             o.timingReview !== "reviewed",
         );
         live.current.onChange(
-          next,
+          { ...next, timingSettings: input.timingSettings },
           generated?.id ?? selectedId ?? next.occurrences[0]?.id ?? "",
           true,
         );
         setStatus("Timings generated.");
       }
     } catch (e) {
-      if (!abort.signal.aborted) {
-        setFailed(true);
-        setStatus(e instanceof Error ? e.message : String(e));
-      }
+      setFailed(true);
+      setStatus(e instanceof Error ? e.message : String(e));
     } finally {
-      if (controller.current === abort) setBusy(false);
+      clearTimingRun();
     }
-  };
+  }
+  useEffect(() => {
+    const matches = timingRunMatches(timingJob, project, file);
+    setBusy(timingJob.state === "running" && matches);
+    if (!matches) return;
+    if (timingJob.state === "running") {
+      setStatus(timingJob.status);
+      setPercent(timingJob.percent);
+      setDeadline(
+        timingJob.etaSeconds === undefined
+          ? undefined
+          : performance.now() + timingJob.etaSeconds * 1000,
+      );
+      return;
+    }
+    const key = timingJob.id + ":" + timingJob.state;
+    if (handledJob.current === key) return;
+    handledJob.current = key;
+    if (timingJob.state === "done") applyTimingRunResult(timingJob);
+    else if (timingJob.state === "error") {
+      setFailed(true);
+      setStatus(timingJob.error ?? "Timing failed.");
+      clearTimingRun();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timingJob, project, file]);
   const clearTranscript = () => {
     transcriptVersion.current++;
     setTranscript(undefined);
@@ -459,7 +415,7 @@ export function AutomaticTiming({
   const unavailable = busy || !file || !duration || !project.occurrences.length;
   const modelUnavailable = groq
     ? !groqAvailable
-    : !models.includes(settings.model);
+    : !models.includes(aiSettings.transcriptionModel);
   const disabled =
     unavailable ||
     (!groq && (readingTranscript || !!transcriptError)) ||
@@ -515,87 +471,10 @@ export function AutomaticTiming({
         </div>
         <div id="automatic-timing-setup">
           <div className="timing-controls automatic-timing-setup">
-            <label>
-              Transcription provider
-              <select
-                disabled={busy}
-                value={settings.provider ?? "local"}
-                onChange={(e) =>
-                  onChange(
-                    {
-                      ...project,
-                      timingSettings: {
-                        ...settings,
-                        provider: e.target.value as "local" | "groq",
-                      },
-                    },
-                    selectedId ?? project.occurrences[0]?.id ?? "",
-                    true,
-                  )
-                }
-              >
-                <option value="local">Local Whisper</option>
-                <option value="groq" disabled={!groqAvailable}>
-                  Groq{groqAvailable ? "" : " (requires GROQ_API_KEY)"}
-                </option>
-              </select>
-            </label>
-            {groq ? (
-              <label>
-                Groq Whisper model
-                <select
-                  disabled={busy}
-                  value={model}
-                  onChange={(e) =>
-                    onChange(
-                      {
-                        ...project,
-                        timingSettings: {
-                          ...settings,
-                          groqModel: e.target
-                            .value as typeof settings.groqModel,
-                        },
-                      },
-                      selectedId ?? project.occurrences[0]?.id ?? "",
-                      true,
-                    )
-                  }
-                >
-                  <option value="whisper-large-v3-turbo">Large V3 Turbo</option>
-                  <option value="whisper-large-v3">Large V3</option>
-                </select>
-              </label>
-            ) : (
-              <label>
-                Cached model
-                <select
-                  value={settings.model}
-                  disabled={busy}
-                  onChange={(e) =>
-                    onChange(
-                      {
-                        ...project,
-                        timingSettings: {
-                          ...settings,
-                          model: e.target.value as typeof settings.model,
-                        },
-                      },
-                      selectedId ?? project.occurrences[0]?.id ?? "",
-                      true,
-                    )
-                  }
-                >
-                  {!models.includes(settings.model) && (
-                    <option value={settings.model}>
-                      {settings.model} (not cached)
-                    </option>
-                  )}
-                  {models.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-              </label>
-            )}
+            <span className="timing-provider-note">
+              {groq ? "Groq · " + model : "Local Whisper · " + model}{" "}
+              <small>(change in AI settings)</small>
+            </span>
             {!transcript && (
               <label>
                 Transcription language
@@ -659,12 +538,13 @@ export function AutomaticTiming({
                 else void run();
               }}
             >
-              {comparison
-                ? "Transcribe and compare"
-                : project.editionTiming
-                  ? "Refine imported timing"
-                  : "Generate timings"}
+              {comparison ? "Transcribe and compare" : "Generate timings"}
             </button>
+            {project.editionTiming && !comparison && (
+              <p className="muted">
+                Keeps existing boundaries and only adds missing ones.
+              </p>
+            )}
           </div>
           {groq && (
             <p className="muted">
@@ -755,7 +635,7 @@ export function AutomaticTiming({
         {busy && (
           <button
             onClick={() => {
-              controller.current?.abort();
+              cancelTimingRun();
               setBusy(false);
               setStatus("Cancelled; project retained.");
             }}

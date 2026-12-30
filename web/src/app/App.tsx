@@ -5,6 +5,10 @@ import type { VerifiedSplitAudio } from "../timing/AutomaticTiming";
 import { ExportWorkspace } from "../export/ExportWorkspace";
 import { FootageSettings } from "../video/FootageSettings.tsx";
 import { ImportWorkspace } from "../import/ImportWorkspace";
+import {
+  DictionaryRecovery,
+  isDictionaryMissingError,
+} from "../import/DictionaryRecovery";
 import { PhraseEditor } from "../translations/PhraseEditor";
 import { PhraseInspector } from "../translations/PhraseInspector";
 import { PhraseList } from "../translations/PhraseList";
@@ -43,6 +47,11 @@ import {
   withTimingBaseline,
 } from "../timing/timing.ts";
 import { useLyricStructure } from "./useLyricStructure";
+import { useAiSettings } from "./useAiSettings";
+import {
+  retryTranscription,
+  useTranscriptionJob,
+} from "../import/transcription-job";
 import {
   updateTranslationDraftHistory,
   applyTranslationHistory,
@@ -88,7 +97,7 @@ function download(filename: string, text: string) {
 
 export function App() {
   const [history, setHistory] = useState<History | null>(loadSession),
-    [screen, setScreen] = useState(history ? "Lyric editor" : "Import lyrics"),
+    [screen, setScreen] = useState(history ? "Translations" : "Import lyrics"),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(""),
     [query, setQuery] = useState("");
@@ -106,6 +115,8 @@ export function App() {
   const [translationProgress, setTranslationProgress] = useState("");
   const [timingProgress, setTimingProgress] = useState("");
   const [exportProgress, setExportProgress] = useState("");
+  const ai = useAiSettings();
+  const transcriptionJob = useTranscriptionJob();
   const [replaceTrigger, setReplaceTrigger] =
     useState<HTMLButtonElement | null>(null);
   const importVisit = useRef(0);
@@ -137,8 +148,11 @@ export function App() {
     selected = phrase?.words.find((w) => w.id === snapshot?.tokenId),
     index = phrase?.words.findIndex((w) => w.id === selected?.id) ?? -1,
     next = phrase?.words[index + 1];
+  // The background transcription job is passed to the header whole, so its
+  // progress — and, on failure, a retry — is visible wherever the user is.
+  // (The ready note's hiding rules live in WorkbenchHeader.)
   useEffect(() => {
-    if (screen !== "Lyric editor" || !focusReading.current) return;
+    if (screen !== "Translations" || !focusReading.current) return;
     focusReading.current = false;
     selectedReading.current?.focus();
   }, [screen, snapshot?.tokenId]);
@@ -196,7 +210,7 @@ export function App() {
     if (!project) return;
     try {
       localStorage.setItem(STORE, serializeProject(project));
-      setSaved("Saved in this browser");
+      setSaved("Saved in this browser only");
     } catch {
       setSaved("Browser storage unavailable · save JSON");
     }
@@ -324,7 +338,7 @@ export function App() {
     setVideoTab("Video");
     setHistory(initial(p));
     setDialog(null);
-    navigate("Lyric editor");
+    navigate("Translations");
   };
   async function runImport(
     load: () => Promise<Project | string>,
@@ -337,7 +351,9 @@ export function App() {
     setError("");
     try {
       const draft = await load();
-      if (visit !== importVisit.current) return;
+      // A view change during import does not discard it: the project guard
+      // below is what protects against a changed project, and the completed
+      // import navigates to the new project itself.
       if (projectRef.current !== before)
         throw Error(
           "The open project changed during import. Import again when ready.",
@@ -415,6 +431,12 @@ export function App() {
           translationProgress={translationProgress}
           timingProgress={timingProgress}
           exportProgress={exportProgress}
+          transcriptionJob={transcriptionJob}
+          onRetryTranscription={retryTranscription}
+          aiSettings={ai.settings}
+          onAiSettings={ai.update}
+          translationCatalog={ai.catalog}
+          timingModels={ai.timingModels}
           saved={saved}
           openWorkspace={openWorkspace}
           importing={importing}
@@ -443,14 +465,10 @@ export function App() {
           }}
         >
           <h1>
-            {screen === "Lyric editor"
-              ? "Translate & review"
-              : project && screen === "Import lyrics"
-                ? "Song structure"
-                : screen}
+            {project && screen === "Import lyrics" ? "Song structure" : screen}
           </h1>
           {project?.editionTiming &&
-            ["Import lyrics", "Lyric editor"].includes(screen) &&
+            ["Import lyrics", "Translations"].includes(screen) &&
             unresolvedCount(project) > 0 && (
               <p>
                 {unresolvedCount(project)} boundaries need timing.{" "}
@@ -493,9 +511,16 @@ export function App() {
               {error}
             </div>
           )}
+          {isDictionaryMissingError(error) && (
+            <DictionaryRecovery
+              doneHint="Import again to continue."
+              onDownloaded={() => setError("")}
+            />
+          )}
           <ImportWorkspace
             project={project}
             screen={screen}
+            aiSettings={ai.settings}
             pendingImportSplits={pendingImportSplits}
             projectAudio={projectAudio}
             splitAudio={splitAudio}
@@ -522,16 +547,9 @@ export function App() {
               <button onClick={() => navigate("Song structure")}>
                 Edit song structure
               </button>
-              <button
-                disabled={editingStructure || !project.phrases.length}
-                aria-haspopup="dialog"
-                onClick={() => setRepeatOpen(true)}
-              >
-                Repeat
-              </button>
             </div>
           )}
-          {project && lyricAction && screen === "Lyric editor" && (
+          {project && lyricAction && screen === "Translations" && (
             <section
               id="lyric-structure-panel"
               className="lyric-structure-panel"
@@ -563,28 +581,21 @@ export function App() {
               </form>
             </section>
           )}
-          {screen === "Lyric editor" && !project && (
+          {screen === "Translations" && !project && (
             <section>Import a song first.</section>
           )}
           {project && (
             <TranslateLyrics
               report={setTranslationProgress}
               key={projectSession}
-              hidden={screen !== "Lyric editor"}
+              hidden={screen !== "Translations"}
               project={project}
               phrase={phrase}
+              aiSettings={ai.settings}
+              translationCatalog={ai.catalog}
+              catalogLoaded={ai.catalogLoaded}
               exchanges={translationExchanges}
               setExchanges={setTranslationExchanges}
-              secondaryAction={
-                <button
-                  aria-expanded={lyricAction}
-                  aria-controls="lyric-structure-panel"
-                  disabled={editingStructure}
-                  onClick={() => setLyricAction(!lyricAction)}
-                >
-                  Add lyric
-                </button>
-              }
               selectPhrase={(target) => {
                 setQuery("");
                 selectPhrase(target);
@@ -633,6 +644,16 @@ export function App() {
                       setQuery={setQuery}
                       phrase={phrase}
                       selectPhrase={selectPhrase}
+                      secondaryAction={
+                        <button
+                          aria-expanded={lyricAction}
+                          aria-controls="lyric-structure-panel"
+                          disabled={editingStructure}
+                          onClick={() => setLyricAction(!lyricAction)}
+                        >
+                          Add lyric
+                        </button>
+                      }
                     />
                     {phrase && (
                       <>
@@ -682,7 +703,7 @@ export function App() {
               }}
             </TranslateLyrics>
           )}
-          {screen === "Export data" && !project && (
+          {screen === "Export" && !project && (
             <section>Import a song first.</section>
           )}
           {project && (
@@ -691,6 +712,7 @@ export function App() {
                 report={setTimingProgress}
                 key={projectSession}
                 localFile={projectAudio}
+                aiSettings={ai.settings}
                 onSplitAudioReady={setSplitAudio}
                 onFile={setProjectAudio}
                 project={project}
@@ -732,15 +754,17 @@ export function App() {
                   if (wordId !== undefined) setQuery("");
                   focusReading.current = wordId !== undefined;
                   selectPhrase(target, wordId, occurrenceId);
-                  setScreen("Lyric editor");
+                  setScreen("Translations");
                 }}
                 onUndo={() => setHistory((h) => (h ? undo(h) : h))}
                 onRedo={() => setHistory((h) => (h ? redo(h) : h))}
+                onRepeat={() => setRepeatOpen(true)}
+                repeatDisabled={editingStructure || !project.phrases.length}
               />
             </div>
           )}
           {project && (
-            <div hidden={screen !== "Export data"}>
+            <div hidden={screen !== "Export"}>
               <ExportWorkspace
                 key={projectSession}
                 project={project}
@@ -760,13 +784,13 @@ export function App() {
           {screen === "Timing" && !project && (
             <section>Import a song first.</section>
           )}
-          {screen === "Video settings" &&
+          {screen === "Video" &&
             (project ? (
               <AssetContext.Provider value={videoFiles}>
                 <FootageSettings
                   tab={videoTab}
                   setTab={setVideoTab}
-                  goExport={() => navigate("Export data")}
+                  goExport={() => navigate("Export")}
                   file={projectAudio}
                   project={project}
                   save={(videoSettings) =>

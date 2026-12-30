@@ -8,6 +8,7 @@ import {
 import { decodeWaveform } from "../timing/waveform-stream";
 import { formatTime } from "../timing/timing";
 import type { Project, Occurrence } from "../domain";
+import type { AiSettings } from "../app/ai-settings";
 
 export function comparisonFindings(project: Project) {
   const run = project.timingRun;
@@ -43,6 +44,7 @@ export function comparisonFindings(project: Project) {
 
 export function ImportComparison({
   project,
+  aiSettings,
   onSplitAudioReady,
   file,
   active,
@@ -55,6 +57,7 @@ export function ImportComparison({
   passageId,
 }: {
   project: Project;
+  aiSettings: AiSettings;
   onSplitAudioReady: (audio: VerifiedSplitAudio | undefined) => void;
   file: File;
   active: boolean;
@@ -67,12 +70,14 @@ export function ImportComparison({
   passageId?: string;
 }) {
   const player = useRef<HTMLAudioElement>(null),
-    stop = useRef(0);
+    stop = useRef(0),
+    playStart = useRef(0);
   const triggerSettings = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [waveform, setWaveform] = useState<number[]>();
   const [waveformFailed, setWaveformFailed] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [playbackIssue, setPlaybackIssue] = useState("");
   const [duration, setDuration] = useState<number>();
   const [ack, setAck] = useState("");
   const [progress, setProgress] = useState("");
@@ -115,11 +120,24 @@ export function ImportComparison({
     );
     return () => controller.abort();
   }, [file, duration, needsWaveform, waveform, waveformFailed]);
+  // A detected passage can be a sub-second fragment, which on its own is
+  // inaudible: play it with the same 250 ms lead-in and tail the Timing
+  // workspace uses, and always play at least two seconds so a fragment is
+  // heard in context. The stop guard also ignores updates from before the
+  // seek lands, so a stale position cannot cut the passage short.
   function listen(bounds: { startMs: number; endMs: number }) {
     const el = player.current!;
-    el.currentTime = bounds.startMs / 1000;
-    stop.current = bounds.endMs / 1000;
-    void el.play().catch(() => {});
+    const startMs = Math.max(0, bounds.startMs - 250);
+    const endMs = Math.min(
+      duration ?? bounds.endMs,
+      Math.max(bounds.endMs + 250, startMs + 2000),
+    );
+    if (endMs <= startMs) return;
+    playStart.current = startMs / 1000;
+    stop.current = endMs / 1000;
+    setPlaybackIssue("");
+    el.currentTime = startMs / 1000;
+    void el.play().catch(() => setPlaybackIssue("Playback failed. Try again."));
   }
   const bars =
     passage && duration && waveform
@@ -155,7 +173,10 @@ export function ImportComparison({
           setDuration(Math.round(player.current!.duration * 1000))
         }
         onTimeUpdate={() => {
-          if (player.current!.currentTime >= stop.current)
+          if (
+            player.current!.currentTime >= stop.current &&
+            player.current!.currentTime >= playStart.current
+          )
             player.current!.pause();
         }}
       />
@@ -204,6 +225,7 @@ export function ImportComparison({
             comparison
             onComparisonStart={onStart}
             project={project}
+            aiSettings={aiSettings}
             file={file}
             duration={duration}
             expanded={!run || settingsOpen || (!!progress && progress !== "!")}
@@ -235,7 +257,7 @@ export function ImportComparison({
                     </ul>
                     {discrepancies.length > 0 && ack !== run.id && (
                       <button onClick={() => setAck(run.id)}>
-                        Acknowledge uncertain and unmatched lyrics
+                        Continue with uncertain lines
                       </button>
                     )}
                   </details>
@@ -300,6 +322,14 @@ export function ImportComparison({
                   <span>
                     {formatTime(passage.startMs)}–{formatTime(passage.endMs)}
                   </span>
+                  {playbackIssue && <span role="alert">{playbackIssue}</span>}
+                  {(mediaError || !duration) && (
+                    <span className="muted">
+                      {mediaError
+                        ? "Audio could not be played."
+                        : "Preparing audio…"}
+                    </span>
+                  )}
                 </div>
               </>
             )}

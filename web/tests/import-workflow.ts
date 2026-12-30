@@ -834,7 +834,7 @@ export async function importWorkflow(
       );
     };
   });
-  await click("Compare with lyrics");
+  await click("Check audio against lyrics");
   await click("Transcribe and compare");
   await waitFor("inline audio comparison progress", () =>
     page.evaluate(
@@ -991,7 +991,7 @@ export async function importWorkflow(
     window.lyricTestSelect(el, 1, 1 + "Spoken intro".length);
     document.execCommand("insertText", false, "Opening");
   });
-  await click("Review alignment");
+  await click("Review results");
   assert.ok(
     await page.evaluate(() =>
       document
@@ -1222,7 +1222,7 @@ export async function importWorkflow(
       );
     }),
   );
-  await click("Lyric editor");
+  await click("Translations");
   await click("Add lyric");
   assert.equal(
     await page.evaluate(
@@ -1241,7 +1241,7 @@ export async function importWorkflow(
     false,
   );
   const beforeRepeat = await read();
-  await click("Repeat");
+  await click("Repeat occurrence");
   assert.ok(
     await page.evaluate(
       () =>
@@ -1268,14 +1268,14 @@ export async function importWorkflow(
   );
   await click("Cancel");
   assert.deepEqual(await read(), beforeRepeat);
-  await click("Repeat");
+  await click("Repeat occurrence");
   await page.evaluate(() =>
     document
       .querySelector<HTMLDialogElement>(".repeat-lyric-dialog")!
       .dispatchEvent(new Event("cancel", { cancelable: true })),
   );
   assert.deepEqual(await read(), beforeRepeat);
-  await click("Repeat");
+  await click("Repeat occurrence");
   await click("Add repeat");
   const repeated = await read();
   assert.equal(repeated.occurrences.length, 74);
@@ -1356,7 +1356,7 @@ export async function importWorkflow(
   await click("Undo");
   await click("Undo");
   assert.deepEqual(await read(), edited);
-  await click("Lyric editor");
+  await click("Translations");
   await page.evaluate(() =>
     document.querySelectorAll<HTMLButtonElement>(".phrase")[18].click(),
   );
@@ -1418,12 +1418,14 @@ export async function importWorkflow(
       const reset = document.querySelector<HTMLButtonElement>(
         ".timing-reset button",
       )!;
+      const note = document.querySelector(".timing-reset .muted")!;
       const remove = document.querySelector<HTMLButtonElement>(
         ".timing-remove button",
       )!;
       return (
         reset.disabled &&
-        reset.textContent?.includes("No reset reference") &&
+        reset.textContent?.trim() === "Reset timing" &&
+        note.textContent?.includes("No reset reference") &&
         remove.getBoundingClientRect().top >
           reset.getBoundingClientRect().bottom
       );
@@ -1548,7 +1550,7 @@ export async function importWorkflow(
   assert.equal(await read(), null);
   await upload("saved.json", json.text);
   assert.deepEqual(await read(), edited);
-  await click("Export data");
+  await click("Export");
   await page.evaluate(() => {
     document.querySelector<HTMLDetailsElement>(".legacy-export")!.open = true;
     document
@@ -1936,10 +1938,10 @@ export async function importWorkflow(
     await page.setViewport({ width, height: 900, deviceScaleFactor: 1 });
     for (const name of [
       "Import lyrics",
-      "Lyric editor",
+      "Translations",
       "Timing",
-      "Video settings",
-      "Export data",
+      "Video",
+      "Export",
     ]) {
       if (width === 390)
         await page.evaluate((name) => {

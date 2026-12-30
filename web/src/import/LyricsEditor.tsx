@@ -27,6 +27,7 @@ import {
   type Patch,
 } from "./lyrics-document";
 import { readingParts } from "../reading-parts.ts";
+import { draftDetectedPieces } from "./raw-import";
 import { alignedReadings } from "../translations/split-suggestions";
 import {
   hasHanzi,
@@ -275,6 +276,7 @@ export function LyricsEditor({
   afterEditor,
   dictionary,
   onDictionaryToggle,
+  onSplitChoices,
 }: {
   proposalBatch?: number;
   active?: boolean;
@@ -283,6 +285,10 @@ export function LyricsEditor({
   onDictionaryToggle?: (open: boolean) => void;
   dictionary?: ReactNode;
   afterEditor?: ReactNode;
+  /** Store the dictionary readings derived for split pieces, so the
+   * split lines keep their Pinyin instead of relying on the overlay
+   * fetch alone. */
+  onSplitChoices?: (entries: { text: string; words: Word[] }[]) => void;
   revealOccurrence?: { id: string };
   onWordReview?: (target: {
     id: string;
@@ -496,6 +502,44 @@ export function LyricsEditor({
       start + insertion.length,
     );
   }
+  // Section headings are the grouping mechanism; the buttons just make it
+  // visible. A heading goes on its own line above the lyric at the cursor:
+  // on an empty line it replaces that line, otherwise it is inserted above.
+  const sectionNames = [
+    "Verse",
+    "Pre-chorus",
+    "Chorus",
+    "Bridge",
+    "Intro",
+    "Outro",
+  ] as const;
+  function insertSection(name: string) {
+    const field = editor.current;
+    if (!field || readOnly) return;
+    const selection = fieldSelection(field);
+    const text = fieldText(field);
+    const lineStart = text.lastIndexOf("\n", selection.start - 1) + 1;
+    const lineEnd = text.indexOf("\n", selection.start);
+    const end = lineEnd === -1 ? text.length : lineEnd;
+    const lineText = text.slice(lineStart, end);
+    let next: string, offset: number;
+    if (!lineText.trim()) {
+      next = text.slice(0, lineStart) + `[${name}]` + text.slice(end);
+      offset = lineStart + name.length + 2;
+    } else {
+      next = text.slice(0, lineStart) + `[${name}]\n` + text.slice(lineStart);
+      offset = lineStart + name.length + 3;
+    }
+    pendingSelection.current = {
+      ...selection,
+      start: offset,
+      end: offset,
+      backward: false,
+      top: field.scrollTop,
+      left: field.scrollLeft,
+    };
+    updateField(field, next, offset);
+  }
   function handleHistory(e: React.KeyboardEvent<LyricField>) {
     if (history && (e.metaKey || e.ctrlKey) && /^(z|y)$/iu.test(e.key)) {
       e.preventDefault();
@@ -627,8 +671,8 @@ export function LyricsEditor({
             {editorAction}
             {!readOnly && (
               <span>
-                Start a section with [Verse] or [Chorus]. End it with a blank
-                line or [/].
+                Type a heading like [Verse] on its own line, or use the buttons
+                below.
               </span>
             )}
             <label className="editor-text-size">
@@ -662,6 +706,27 @@ export function LyricsEditor({
               Show Pinyin
             </label>
           </div>
+          {!readOnly && (
+            <div
+              className="section-toolbar"
+              role="group"
+              aria-label="Insert section heading"
+            >
+              <span>Group into sections:</span>
+              {sectionNames.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => insertSection(name)}
+                >
+                  {name}
+                </button>
+              ))}
+              <small>
+                A blank line ends a section — [/] also works, but isn’t needed.
+              </small>
+            </div>
+          )}
           <div
             className="editor-surface"
             style={
@@ -893,6 +958,21 @@ export function LyricsEditor({
                         }),
                       );
                       reveal(issue.line);
+                      // Re-derive the readings for the new pieces from
+                      // the dictionary, the same way import does, and
+                      // store them as word choices so the split lines
+                      // keep their Pinyin into the import. A failed
+                      // derivation leaves the overlay fetch as fallback.
+                      void draftDetectedPieces(pieces)
+                        .then((perPiece) =>
+                          onSplitChoices?.(
+                            pieces.map((text, i) => ({
+                              text,
+                              words: perPiece[i] ?? [],
+                            })),
+                          ),
+                        )
+                        .catch(() => {});
                     }}
                   >
                     Accept split
@@ -922,12 +1002,12 @@ export function LyricsEditor({
               }}
             >
               <summary>
-                <h3>Dictionary</h3>
+                <h2>Dictionary</h2>
               </summary>
               {dictionary}
             </details>
           )}
-          <h3>{reviewing ? "Review suggestions" : "Structure preview"}</h3>
+          <h2>{reviewing ? "Review suggestions" : "Structure preview"}</h2>
           {proposals.length > 0 && (
             <div className="review-tabs" role="group" aria-label="Review rail">
               <button

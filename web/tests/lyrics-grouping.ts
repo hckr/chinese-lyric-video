@@ -650,7 +650,7 @@ export async function lyricsGrouping(
       .click(),
   );
   assert.equal((await read()).occurrences.length, 4);
-  await click("Lyric editor");
+  await click("Translations");
   assert.equal(
     await page.evaluate(() =>
       [...document.querySelectorAll("button")].some(
@@ -702,7 +702,7 @@ export async function lyricsGrouping(
       .querySelector<HTMLButtonElement>('[data-occurrence="line-0"]')!
       .click(),
   );
-  await click("Repeat");
+  await click("Repeat occurrence");
   await click("Add repeat");
   const withRepeat = await read(),
     repeated = withRepeat.occurrences[1];
